@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- ThePickerPlugin configurator v@build:version -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>The Picker Plugin  -  Setup</title>
+<style>
+@build:css
+</style>
+<div class="app">
+    <header class="app-header">
+        <h1>The Picker Plugin <span class="title-sub">/ Setup</span></h1>
+        <span class="badge">grandMA2 &middot; v@build:version</span>
+    </header>
+    <nav class="steps" aria-label="Setup steps">
+        <p class="steps-title">Configuration</p>
+        <ol id="steps"></ol>
+        <p class="steps-source"><a href="@build:repo" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
+    </nav>
+    <main class="content" id="content">
+        <section id="step" class="step" aria-live="off"></section>
+    </main>
+    <aside class="preview-column" aria-label="Layout preview">
+        <h2><span id="preview-title">Layout preview</span> <span class="info" tabindex="0" role="note" data-tip="The final picker uses your original images. ALL changes supported rows only; unavailable colors leave the other rows unchanged." aria-label="The final picker uses your original images. ALL changes supported rows only; unavailable colors leave the other rows unchanged." data-tip-side="right" data-tip-pos="below">i</span></h2>
+        <div id="preview" class="preview"><div class="preview-canvas"><div id="color-preview"></div><div id="time-preview" class="time-preview" aria-label="Fade buttons preview"></div></div></div>
+        <p id="preview-empty" class="note" hidden>Nothing to preview while deleting a picker.</p>
+        <section id="side-panel" class="side-panel" hidden></section>
+    </aside>
+    <footer class="app-footer">
+        <div class="footer-notes">
+            <div id="status" class="status" role="status" aria-live="polite"></div>
+            <div id="draft-status" class="caption" role="status" aria-live="polite"></div>
+        </div>
+        <div class="footer-nav">
+            <button class="ghost" id="back" type="button">&larr; Back</button>
+            <span id="step-count" class="step-count"></span>
+            <button class="primary" id="next" type="button">Next</button>
+        </div>
+    </footer>
+</div>
+<dialog class="confirmation-dialog" id="delete-color-dialog" aria-labelledby="delete-color-title" aria-describedby="delete-color-message"><h2 id="delete-color-title">Delete color?</h2><p id="delete-color-message"></p><div class="dialog-actions"><button id="cancel-delete-color" type="button" autofocus>Cancel</button><button id="confirm-delete-color" class="danger" type="button">Delete</button></div></dialog>
+<dialog class="confirmation-dialog color-dialog" id="color-dialog" aria-labelledby="color-dialog-title">
+    <h2 id="color-dialog-title">Add color</h2>
+    <label class="field">Color name<input id="new-color-name" maxlength="24" placeholder="Amber"></label>
+    <div class="inline-picker">
+        <div class="picker-surface">
+            <div id="color-plane" tabindex="0" role="group" aria-label="Saturation and brightness. Use arrow keys; Shift changes faster."><span id="color-point"></span></div>
+            <input id="color-hue" type="range" min="0" max="360" step="1" value="36" aria-label="Color spectrum" aria-orientation="vertical" orient="vertical">
+        </div>
+        <div class="picker-fields">
+            <div id="color-sample" aria-label="Selected color"></div>
+            <label>HEX<input id="new-color-rgb" type="text" value="#ff9900" maxlength="7" spellcheck="false"></label>
+            <div class="rgb-fields">
+                <label>R<input id="color-red" type="number" min="0" max="255" value="255"></label>
+                <label>G<input id="color-green" type="number" min="0" max="255" value="153"></label>
+                <label>B<input id="color-blue" type="number" min="0" max="255" value="0"></label>
+            </div>
+        </div>
+    </div>
+    <p id="color-dialog-error" class="dialog-error" role="alert"></p>
+    <div class="dialog-actions"><button id="cancel-color" type="button">Cancel</button><button id="confirm-color" class="primary" type="button">Add column</button></div>
+</dialog>
+<dialog class="confirmation-dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message"><h2 id="confirm-title"></h2><div id="confirm-message"></div><div class="dialog-actions"><button id="cancel-confirm" type="button" autofocus>Cancel</button><button id="accept-confirm" type="button"></button></div></dialog>
+<dialog class="confirmation-dialog" id="ended-dialog" aria-labelledby="ended-title" aria-describedby="ended-message"><h2 id="ended-title">Session ended</h2><p id="ended-message">This setup page is no longer connected to grandMA2. Close this tab and run the plugin again to make changes.</p></dialog>
+<dialog class="confirmation-dialog" id="saved-dialog" aria-labelledby="saved-title" aria-describedby="saved-message"><h2 id="saved-title">Configuration saved</h2><p id="saved-message">You can close this page. Return to grandMA2, press OK and follow the steps there.</p><div class="dialog-actions"><button id="close-saved" class="primary" type="button" autofocus>Close</button></div></dialog>
+<dialog class="confirmation-dialog" id="draft-dialog" aria-labelledby="draft-title" aria-describedby="draft-message"><h2 id="draft-title">Resume draft?</h2><p id="draft-message"></p><div class="dialog-actions"><button id="discard-draft" type="button">Start fresh</button><button id="resume-draft" class="primary" type="button" autofocus>Resume draft</button></div></dialog>
+<script id="session" type="application/json">__SESSION_DATA__</script>
+<script>
+'use strict';
+@build:js
+</script>
+</html>

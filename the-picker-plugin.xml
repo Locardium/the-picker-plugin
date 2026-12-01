@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MA xmlns="http://schemas.malighting.de/grandma2/xml/MA" major_vers="3" minor_vers="9" stream_vers="61">
+  <Plugin index="0" execute_on_load="0" name="The Picker Plugin" luafile="the-picker-plugin.lua" />
+</MA>

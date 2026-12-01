@@ -1,0 +1,105 @@
+-- Fade-time buttons and layout gaps: validation, metadata and the extra layout elements.
+return {order=21,install=function(panel)
+    function panel.validateLayoutOptions(options)
+        assert(type(options.fadeTimes)=='table' and #options.fadeTimes>=1 and #options.fadeTimes<=12,'Choose between 1 and 12 fade times.')
+        local seen,total={},0
+        for index,value in pairs(options.fadeTimes) do
+            assert(type(index)=='number' and index%1==0 and index>=1 and index<=#options.fadeTimes,'Invalid fade time list.')
+            assert(type(value)=='number' and value>=0 and value<=60 and not seen[value],'Use unique fade times from 0 to 60 seconds.')
+            seen[value]=true;total=total+1
+        end
+        assert(total==#options.fadeTimes and seen[options.fade],'The selected fade must be in the fade time list.')
+        assert(type(options.spacing)=='table','Configure layout spacing.')
+        for key,value in pairs(options.spacing) do
+            assert(key=='columnGap' or key=='rowGap' or key=='allGap','Invalid spacing field.')
+            assert(type(value)=='number' and value>=0 and value<=10,'Layout gaps must be between 0 and 10.')
+        end
+        for _,key in ipairs({'columnGap','rowGap','allGap'}) do assert(options.spacing[key]~=nil,'A layout gap is missing.') end
+    end
+
+    function panel.layoutOptionsJson(options)
+        local spacing=options.spacing
+        return ',"fadeTimes":['..table.concat(options.fadeTimes,',')..'],"spacing":{"columnGap":'..spacing.columnGap
+            ..',"rowGap":'..spacing.rowGap..',"allGap":'..spacing.allGap..'}'
+    end
+
+    function panel.readLayoutSettings(config)
+        -- After Edit allocated fresh ranges, the fade controls are still linked from the previous first macro.
+        local first=handle('Macro 1.'..(config.oldMacro or config.macro))
+        local info=tostring(first and gma.show.property.get(first,'Info') or '')
+        local macro=tonumber(info:match(' XT=(%d+)'))
+        if not macro then return nil end
+        local object=handle('Macro 1.'..macro)
+        local text=tostring(object and gma.show.property.get(object,'Info') or '')
+        local layout,image,count,values,gaps,selected=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+)$')
+        assert(tonumber(layout)==config.layout,'Fade control ownership changed.')
+        local result={macro=macro,image=tonumber(image),count=tonumber(count),fadeTimes={},spacing={},fade=tonumber(selected)}
+        for value in values:gmatch('[^,]+') do result.fadeTimes[#result.fadeTimes+1]=tonumber(value) end
+        local index=1
+        for value in gaps:gmatch('[^,]+') do result.spacing[({'columnGap','rowGap','allGap'})[index]]=tonumber(value);index=index+1 end
+        assert(result.count==#result.fadeTimes and result.image,'Invalid fade controls.')
+        panel.validateLayoutOptions(result)
+        local current=gma.show.getvar('TPPW_FADE_'..config.layout)
+        current=tonumber(current)
+        for _,value in ipairs(result.fadeTimes) do if value==current then result.fade=current end end
+        for offset=0,result.count-1 do
+            local control=handle('Macro 1.'..(macro+offset))
+            assert(control and gma.show.property.get(control,'Info')==text,'Fade macro ownership changed.')
+        end
+        for offset=0,result.count+1 do assert(handle('Image '..(result.image+offset)),'Fade image is missing.') end
+        return result
+    end
+
+    local function buildControls(config,objects,labels,spacingX,spacingY)
+        local times,previous=config.fadeTimes,config.previousLayout
+        local count=#times
+        local reuse=previous and previous.count==count
+        local macro=reuse and previous.macro or panel.findPickerRange('Macro',count)
+        local image=reuse and previous.image or panel.findPickerRange('Image',count+2)
+        if config.registerOwned and not reuse then
+            for offset=0,count-1 do config.registerOwned('Macro 1.'..(macro+offset)) end
+            for offset=0,count+1 do config.registerOwned('Image '..(image+offset)) end
+        end
+        local spacing=config.spacing
+        local text='TPPWT L='..config.layout..' I='..image..' N='..count..' V='..table.concat(times,',')
+            ..' SP='..spacing.columnGap..','..spacing.rowGap..','..spacing.allGap..' D='..config.fade
+        for state=1,2 do
+            importXml('the-picker-plugin-time-image-'..(image+state-1)..'.xml',imageXml(imageAssets.white[state],'Color Picker Time'),
+                'Image '..(image+state-1),handle('Image '..(image+state-1))~=nil)
+        end
+        for index,value in ipairs(times) do
+            local target=image+1+index
+            local commands={'SetVar $TPPW_FADE_'..config.layout..' = '..value}
+            for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
+            commands[#commands+1]='Copy Image '..(image+1)..' At Image '..target..' /m /nc'
+            createMacro(macro+index-1,'Color time '..value..'s',{table.concat(commands,'; ')},{100,100,100})
+            local address='Macro 1.'..(macro+index-1)
+            gma.cmd('Assign '..address..' /info='..quote(text))
+            assert(gma.show.property.get(handle(address),'Info')==text,'Could not save fade controls.')
+            gma.cmd('Copy Image '..(value==config.fade and image+1 or image)..' At Image '..target..(handle('Image '..target) and ' /m' or '')..' /nc')
+            local x=#palette*spacingX+0.75+((index-1)%2)*spacingX
+            local y=math.floor((index-1)/2)*math.max(spacingY,1.6)
+            objects[#objects+1]=layoutButton(macro+index-1,target,value..'s',x,y)
+            labels[#labels+1]=layoutLabel(value..'s',y-0.72,x,1,0.35)
+        end
+        local first='Macro 1.'..config.macro
+        local info=gma.show.property.get(handle(first),'Info')
+        info=info:gsub(' XT=%d+','')..' XT='..macro
+        gma.cmd('Assign '..first..' /info='..quote(info))
+        assert(gma.show.property.get(handle(first),'Info')==info,'Could not link fade controls.')
+        gma.cmd('SetVar $TPPW_FADE_'..config.layout..' = '..config.fade)
+    end
+
+    function panel.configureLayout(config,mode)
+        local previous=config.allowExisting and panel.readLayoutSettings(config) or nil
+        local options=mode=='repair' and previous or panel.layoutOptions or previous
+        if not options then return end
+        config.previousLayout=previous
+        config.fadeTimes=options.fadeTimes
+        config.spacing=options.spacing
+        if mode=='repair' and previous then config.fade=previous.fade end
+        panel.validateLayoutOptions(config)
+        config.gotoSuffix=' Fade $TPPW_FADE_'..config.layout
+        config.buildLayoutExtras=buildControls
+    end
+end}

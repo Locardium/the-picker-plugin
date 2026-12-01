@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-11-30
+
+First public release.
+
+### Added
+- Setup wizard that opens in the browser: Destination, Groups, Colors, Layout and Review & Save, with a live layout preview, a color inspector and a saved draft. It is a single local HTML file with no server and no external resources.
+- **Create** a picker from up to 8 groups and up to 24 color columns, with RGB, Color preset or wheel-value sources per row.
+- **Edit** pickers built by the plugin: change colors, sources, fade times and spacing, add or remove groups, and move the picker's executors to a new first executor.
+- **Repair** an existing picker's links and layout while keeping its cues.
+- **Delete** a picker. Only objects listed in the picker's ownership record, and still unchanged, are removed. Removing groups in Edit follows the same rule.
+- Fade-time buttons (default 0, 0.25, 0.5, 1, 5 and 10 seconds; a new picker starts at 0 s) and adjustable button spacing.
+- Warnings and confirmations before destructive actions (Delete, and Edit when groups are added or removed).
+- The page notices when grandMA2 ends the session (OK, Cancel or plugin stop) and shows a blocking "Session ended" notice, so a stale browser tab cannot be used by mistake.
+- Native grandMA2 progress bar while building, verifying and deleting.
+- Plugin version and source repository shown in the plugin, the Lua header and the wizard.
+
+### Changed
+- The project is named The Picker Plugin (previously "Color Picker Web"). Files are now `the-picker-plugin.lua` and `the-picker-plugin.xml`, and internal names use the `TPP` prefix (`TPPS_*` user variables, `TPPW_*` show variables, `TPPW3` picker metadata, `the-picker-plugin-owned-*.dat` ownership records).
+- Pickers created by older versions are not read by the new metadata: they can still be repaired as pickers without metadata, but cannot be edited or deleted automatically, and older user settings return to their defaults.
+
+### Fixed
+- Ownership verification now accepts MA2 sequence and executor exports, which add several `xml-stylesheet` lines.
+- Temporary audit and import XML files are removed after use, including after a failed import.
+
+### License
+- MIT with the Commons Clause. See `LICENSE`.

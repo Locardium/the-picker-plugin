@@ -1,0 +1,614 @@
+{
+  "version": 3,
+  "session": "preview-session",
+  "filename": "the-picker-plugin-preview.json",
+  "showId": "C:/preview/importexport/draft-preview/preview.show",
+  "showName": "preview.show",
+  "directory": "C:/preview/importexport",
+  "groups": [
+    {
+      "id": 1,
+      "name": "BEAMS"
+    },
+    {
+      "id": 2,
+      "name": "PARS"
+    },
+    {
+      "id": 3,
+      "name": "STORMERS"
+    },
+    {
+      "id": 4,
+      "name": "WASH"
+    },
+    {
+      "id": 5,
+      "name": "SPOTS"
+    },
+    {
+      "id": 6,
+      "name": "BLINDERS"
+    }
+  ],
+  "presets": [
+    {
+      "id": 1,
+      "name": "White"
+    },
+    {
+      "id": 2,
+      "name": "Red"
+    },
+    {
+      "id": 3,
+      "name": "Orange"
+    },
+    {
+      "id": 4,
+      "name": "Yellow"
+    },
+    {
+      "id": 5,
+      "name": "Green"
+    },
+    {
+      "id": 6,
+      "name": "Sea Green"
+    },
+    {
+      "id": 7,
+      "name": "Cyan"
+    },
+    {
+      "id": 8,
+      "name": "Lavender"
+    },
+    {
+      "id": 9,
+      "name": "Blue"
+    },
+    {
+      "id": 10,
+      "name": "Violet"
+    },
+    {
+      "id": 11,
+      "name": "Magenta"
+    },
+    {
+      "id": 12,
+      "name": "Pink"
+    }
+  ],
+  "layouts": [
+    {
+      "id": 1,
+      "name": "Color Picker"
+    },
+    {
+      "id": 2,
+      "name": "Stage Colors"
+    },
+    {
+      "id": 3,
+      "name": "Legacy Picker"
+    }
+  ],
+  "deletableLayouts": [
+    2
+  ],
+  "colors": [
+    {
+      "key": "white",
+      "name": "White",
+      "rgb": [
+        100.0,
+        100.0,
+        100.0
+      ]
+    },
+    {
+      "key": "red",
+      "name": "Red",
+      "rgb": [
+        92.9412,
+        10.9804,
+        14.1176
+      ]
+    },
+    {
+      "key": "orange",
+      "name": "Orange",
+      "rgb": [
+        100.0,
+        49.8039,
+        15.2941
+      ]
+    },
+    {
+      "key": "yellow",
+      "name": "Yellow",
+      "rgb": [
+        100.0,
+        94.902,
+        0.0
+      ]
+    },
+    {
+      "key": "green",
+      "name": "Green",
+      "rgb": [
+        13.3333,
+        69.4118,
+        29.8039
+      ]
+    },
+    {
+      "key": "sea-green",
+      "name": "Sea Green",
+      "rgb": [
+        0.0,
+        100.0,
+        49.8039
+      ]
+    },
+    {
+      "key": "cyan",
+      "name": "Cyan",
+      "rgb": [
+        0.0,
+        100.0,
+        100.0
+      ]
+    },
+    {
+      "key": "lavender",
+      "name": "Lavender",
+      "rgb": [
+        0.0,
+        49.8039,
+        100.0
+      ]
+    },
+    {
+      "key": "blue",
+      "name": "Blue",
+      "rgb": [
+        0.0,
+        0.0,
+        100.0
+      ]
+    },
+    {
+      "key": "violet",
+      "name": "Violet",
+      "rgb": [
+        49.8039,
+        0.0,
+        100.0
+      ]
+    },
+    {
+      "key": "magenta",
+      "name": "Magenta",
+      "rgb": [
+        100.0,
+        0.0,
+        100.0
+      ]
+    },
+    {
+      "key": "pink",
+      "name": "Pink",
+      "rgb": [
+        100.0,
+        0.0,
+        49.8039
+      ]
+    }
+  ],
+  "definitions": [
+    {
+      "id": 1,
+      "colors": [
+        {
+          "key": "white",
+          "name": "White",
+          "rgb": [
+            100.0,
+            100.0,
+            100.0
+          ]
+        },
+        {
+          "key": "red",
+          "name": "Red",
+          "rgb": [
+            92.9412,
+            10.9804,
+            14.1176
+          ]
+        },
+        {
+          "key": "orange",
+          "name": "Orange",
+          "rgb": [
+            100.0,
+            49.8039,
+            15.2941
+          ]
+        },
+        {
+          "key": "yellow",
+          "name": "Yellow",
+          "rgb": [
+            100.0,
+            94.902,
+            0.0
+          ]
+        },
+        {
+          "key": "green",
+          "name": "Green",
+          "rgb": [
+            13.3333,
+            69.4118,
+            29.8039
+          ]
+        },
+        {
+          "key": "sea-green",
+          "name": "Sea Green",
+          "rgb": [
+            0.0,
+            100.0,
+            49.8039
+          ]
+        },
+        {
+          "key": "cyan",
+          "name": "Cyan",
+          "rgb": [
+            0.0,
+            100.0,
+            100.0
+          ]
+        },
+        {
+          "key": "lavender",
+          "name": "Lavender",
+          "rgb": [
+            0.0,
+            49.8039,
+            100.0
+          ]
+        },
+        {
+          "key": "blue",
+          "name": "Blue",
+          "rgb": [
+            0.0,
+            0.0,
+            100.0
+          ]
+        },
+        {
+          "key": "violet",
+          "name": "Violet",
+          "rgb": [
+            49.8039,
+            0.0,
+            100.0
+          ]
+        },
+        {
+          "key": "magenta",
+          "name": "Magenta",
+          "rgb": [
+            100.0,
+            0.0,
+            100.0
+          ]
+        },
+        {
+          "key": "pink",
+          "name": "Pink",
+          "rgb": [
+            100.0,
+            0.0,
+            49.8039
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "group": 1,
+          "name": "BEAMS",
+          "source": "preset",
+          "presets": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            0,
+            11,
+            12
+          ]
+        },
+        {
+          "group": 2,
+          "name": "PARS",
+          "source": "rgb",
+          "presets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "group": 3,
+          "name": "STORMERS",
+          "source": "preset",
+          "presets": [
+            1,
+            2,
+            3,
+            0,
+            5,
+            6,
+            7,
+            8,
+            9,
+            0,
+            0,
+            12
+          ]
+        }
+      ],
+      "executor": "100.101",
+      "fade": 0.25,
+      "fadeTimes": [
+        0,
+        0.25,
+        0.5,
+        1
+      ],
+      "spacing": {
+        "columnGap": 0.15,
+        "rowGap": 0.45,
+        "allGap": 1.35
+      }
+    },
+    {
+      "id": 2,
+      "colors": [
+        {
+          "key": "white",
+          "name": "White",
+          "rgb": [
+            100.0,
+            100.0,
+            100.0
+          ]
+        },
+        {
+          "key": "red",
+          "name": "Red",
+          "rgb": [
+            92.9412,
+            10.9804,
+            14.1176
+          ]
+        },
+        {
+          "key": "orange",
+          "name": "Orange",
+          "rgb": [
+            100.0,
+            49.8039,
+            15.2941
+          ]
+        },
+        {
+          "key": "yellow",
+          "name": "Yellow",
+          "rgb": [
+            100.0,
+            94.902,
+            0.0
+          ]
+        },
+        {
+          "key": "green",
+          "name": "Green",
+          "rgb": [
+            13.3333,
+            69.4118,
+            29.8039
+          ]
+        },
+        {
+          "key": "sea-green",
+          "name": "Sea Green",
+          "rgb": [
+            0.0,
+            100.0,
+            49.8039
+          ]
+        },
+        {
+          "key": "cyan",
+          "name": "Cyan",
+          "rgb": [
+            0.0,
+            100.0,
+            100.0
+          ]
+        },
+        {
+          "key": "lavender",
+          "name": "Lavender",
+          "rgb": [
+            0.0,
+            49.8039,
+            100.0
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "group": 4,
+          "name": "WASH",
+          "source": "rgb",
+          "presets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "group": 5,
+          "name": "SPOTS",
+          "source": "rgb",
+          "presets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "group": 6,
+          "name": "BLINDERS",
+          "source": "rgb",
+          "presets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "executor": "101.1",
+      "fade": 0.5,
+      "fadeTimes": [
+        0,
+        0.5,
+        2
+      ],
+      "spacing": {
+        "columnGap": 0.2,
+        "rowGap": 0.5,
+        "allGap": 1.5
+      }
+    }
+  ],
+  "selected": [
+    1,
+    2,
+    3
+  ],
+  "rows": [
+    {
+      "group": 1,
+      "name": "BEAMS",
+      "source": "preset",
+      "presets": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        0,
+        11,
+        12
+      ]
+    },
+    {
+      "group": 2,
+      "name": "PARS",
+      "source": "rgb",
+      "presets": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "group": 3,
+      "name": "STORMERS",
+      "source": "preset",
+      "presets": [
+        1,
+        2,
+        3,
+        0,
+        5,
+        6,
+        7,
+        8,
+        9,
+        0,
+        0,
+        12
+      ]
+    }
+  ],
+  "fadeTimes": [
+    0,
+    0.25,
+    0.5,
+    1,
+    5,
+    10
+  ],
+  "spacing": {
+    "columnGap": 0.15,
+    "rowGap": 0.45,
+    "allGap": 1.35
+  },
+  "executor": "100.101",
+  "fade": 0,
+  "repairId": 0
+}

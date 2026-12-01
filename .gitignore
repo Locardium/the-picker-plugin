@@ -1,0 +1,18 @@
+# Local preview page built by `python src/build.py --preview src/web/_session.json`
+dev/
+
+# Internal and legacy material kept locally, not part of the public repository
+color-picker-web.lua
+continuar-color-picker.txt
+continuar-picker.md
+como-funciona.md
+readme.txt
+image-provenance.json
+
+# Noise
+*.log
+__pycache__/
+*.pyc
+.claude/
+Thumbs.db
+.DS_Store
