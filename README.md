@@ -36,7 +36,7 @@ Copying new files does not reload a plugin: import the XML again after updating.
 ## Use
 
 1. **Run the plugin.** It reads your groups and Color presets and opens the wizard in your browser.
-2. **Destination.** Choose Create, Edit, Repair or Delete and the first executor.
+2. **Destination.** Choose Create, Edit, Repair or Delete and the first executor. Repair and Delete skip the editing steps: a picker with a saved definition goes straight to Review, and one without it only asks for its original executor and groups.
 
    ![Destination](docs/screenshots/01-destination.png)
 

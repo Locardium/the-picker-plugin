@@ -245,7 +245,7 @@ function renderFooter() {
     const deleting = state.mode === 'delete';
     $('#back').disabled = state.busy || state.ended || list.indexOf(current) <= 0;
     $('#step-count').textContent = `Step ${steps.indexOf(current) + 1} of ${steps.length}`;
-    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : 'Generate Color Picker';
+    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : state.mode === 'repair' ? 'Repair picker' : 'Generate Color Picker';
     $('#next').classList.toggle('primary', !(deleting && !next));
     $('#next').classList.toggle('danger', deleting && !next);
     $('#next').disabled = state.busy || state.ended || stepErrors(current).length > 0;

@@ -4,7 +4,6 @@
         rgb: 'Automatic MA colors (ColorRGB1-3). Color wheels and amber/white channels are not touched.',
         wheel: 'Wheel percentage per color, 0-100. Empty is Off; zero is a valid value.',
         preset: 'Assign a Color Preset to each color, or Off to hide its button. For wheels, rings, RGBW/RGBA or several emitters use presets that contain only the intended attributes.',
-        repair: 'Repair keeps existing cues and enabled columns. Use Create new to change the color sources.',
     };
 
     function presetSelect(config, column) {
@@ -23,7 +22,6 @@
         }
         return h('select', {
             'aria-label': `${state.colors[column].name} preset for ${config.name}`,
-            disabled: state.mode === 'repair',
             value: String(config.presets[column]),
             onchange: event => { config.presets[column] = Number(event.target.value); changed({structure: true}); },
         }, options);
@@ -34,7 +32,6 @@
             h('input', {
                 type: 'number', min: 0, max: 100, step: 'any', placeholder: 'Off',
                 value: config.wheelValues[column] >= 0 ? String(config.wheelValues[column]) : '',
-                disabled: state.mode === 'repair',
                 'aria-label': `${state.colors[column].name} wheel percentage for ${config.name}`,
                 oninput: event => {
                     config.wheelValues[column] = event.target.value.trim() === '' ? -1 : Number(event.target.value);
@@ -48,7 +45,6 @@
         const color = columns.selected();
         const column = state.colors.indexOf(color);
         const config = state.editGroup === null ? null : settings(state.editGroup);
-        const locked = state.mode === 'repair';
         const original = originalColors.get(color.key);
         const modified = original && (original.name !== color.name || original.rgb.some((value, index) => value !== color.rgb[index]));
         $('#side-panel').hidden = false;
@@ -61,8 +57,8 @@
                     : config.source === 'wheel' ? wheelInput(config, column)
                         : h('p', {class: 'note'}, 'Automatic RGB \u2013 nothing to assign.'),
             h('div', {class: 'inspector-actions'},
-                h('button', {type: 'button', disabled: locked, onclick: () => columns.edit(color)}, 'Edit color'),
-                h('button', {type: 'button', disabled: locked || !modified, title: 'Restore the original name and RGB color; keep row assignments',
+                h('button', {type: 'button', onclick: () => columns.edit(color)}, 'Edit color'),
+                h('button', {type: 'button', disabled: !modified, title: 'Restore the original name and RGB color; keep row assignments',
                     onclick: () => { color.name = original.name; color.rgb = [...original.rgb]; changed({structure: true}); }}, 'Default')),
             );
     }
@@ -103,17 +99,16 @@
     }
 
     function controls(config) {
-        const locked = state.mode === 'repair';
-        const sourceNote = locked ? sourceHelp.repair : sourceHelp[config.source];
+        const sourceNote = sourceHelp[config.source];
         const option = (value, text) => h('option', {value}, text);
         return [
             h('div', {class: 'controls-row'},
                 h('label', null, h('span', {class: 'label-row'}, 'Color source', info(sourceNote)), h('select', {
-                    disabled: locked, value: config.source,
+                    value: config.source,
                     onchange: event => { config.source = event.target.value; changed({structure: true}); },
                 }, option('rgb', 'RGB – MA colors'), option('preset', 'Color presets – wheels / mixed'), option('wheel', 'Wheel value – percent'))),
                 config.source === 'wheel' && h('label', null, 'Wheel attribute', h('select', {
-                    disabled: locked, value: config.wheelAttribute,
+                    value: config.wheelAttribute,
                     onchange: event => { config.wheelAttribute = event.target.value; changed({structure: true}); },
                 }, option('Color1', 'Color1 \u2013 wheel 1'), option('Color2', 'Color2 \u2013 wheel 2'), option('Color3', 'Color3 \u2013 wheel 3'))),
                 h('button', {type: 'button', class: 'secondary', disabled: !rowCopy.canCopy(config), onclick: rowCopy.copy,
@@ -128,7 +123,6 @@
     function render(container) {
         if (!state.groups.includes(state.editGroup)) state.editGroup = state.groups[0] ?? null;
         const config = state.editGroup === null ? null : settings(state.editGroup);
-        const locked = state.mode === 'repair';
         container.append(
             h('div', {class: 'step-heading'}, h('h2', null, 'Colors by group')),
             config
@@ -136,7 +130,7 @@
                 : h('p', {class: 'empty'}, 'Choose at least one group in the previous step.'),
             ...(config ? controls(config).filter(Boolean) : []),
             h('div', {class: 'color-toolbar'},
-                h('button', {type: 'button', class: 'link', disabled: locked || state.colors.length >= 24, onclick: () => columns.edit(null)}, '+ Add color'),
+                h('button', {type: 'button', class: 'link', disabled: state.colors.length >= 24, onclick: () => columns.edit(null)}, '+ Add color'),
                 h('span', {class: 'count'}, h('span', {id: 'palette-count', class: 'caption'}), info('Drag cards to reorder the columns for every group.', 'left'))),
             h('div', {id: 'colors', class: 'color-grid'}));
         renderGrid();
@@ -146,7 +140,7 @@
     function errors() {
         for (const id of state.groups) {
             const row = settings(id), name = row.name.trim();
-            if (state.mode !== 'repair' && row.source === 'preset') {
+            if (row.source === 'preset') {
                 if (!row.presets.some(preset => preset > 0)) return [`Enable at least one color in ${name}.`];
                 if (row.presets.some(preset => preset !== 0 && !session.presets.some(item => item.id === preset))) {
                     return [`Assign existing Color Presets or Off in ${name}.`];
@@ -165,7 +159,8 @@
         name: 'colors',
         order: 3,
         title: 'Colors',
-        available: state => state.mode !== 'delete',
+        // Repair and Delete never edit colors; Repair takes them from the saved definition.
+        available: state => state.mode === 'create' || state.mode === 'edit',
         render,
         // Value edits (wheel percent, name) only need the cards redrawn, not the inspector the user is typing in.
         refresh: renderGrid,

@@ -2767,6 +2767,33 @@ ol {
     background: var(--error-soft);
 }
 
+.notice {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--accent-line);
+    border-radius: 10px;
+    background: var(--accent-soft);
+}
+
+.notice p {
+    margin: 0;
+    color: var(--ink);
+}
+
+.readonly-value {
+    margin: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--muted);
+}
+
+.row-name {
+    flex: 1;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
 .warning-banner p {
     margin: 0 0 6px;
     color: var(--ink);
@@ -3213,11 +3240,10 @@ const columns = (() => {
     }
 
     function card(color, index, config, current) {
-        const locked = state.mode === 'repair';
         const label = assignment(config, index);
         return h('article', {
             class: 'color-card' + (color === current ? ' selected' : '') + (label.off ? ' off' : ''),
-            draggable: !locked,
+            draggable: true,
             ondragstart: event => {
                 draggingKey = color.key;
                 event.dataTransfer.effectAllowed = 'move';
@@ -3229,7 +3255,7 @@ const columns = (() => {
                 document.querySelectorAll('.color-card').forEach(node => node.classList.remove('dragging', 'drop-target'));
             },
             ondragover: event => {
-                if (!draggingKey || locked) return;
+                if (!draggingKey) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 event.currentTarget.classList.add('drop-target');
@@ -3251,7 +3277,7 @@ const columns = (() => {
             h('span', {class: 'color-card-title'}, color.name),
             h('span', {class: 'color-card-assigned'}, label.text))),
         h('button', {type: 'button', class: 'remove-color', 'aria-label': `Delete color: ${color.name}`,
-            disabled: locked || state.colors.length === 1, onclick: () => remove(index)}, '\xd7'));
+            disabled: state.colors.length === 1, onclick: () => remove(index)}, '\xd7'));
     }
 
     function render(config) {
@@ -3919,15 +3945,26 @@ function deletionSummary() {
                 oninput: event => { state.executor = event.target.value; changed(); }}));
     }
 
+    // Repair of a picker with a saved definition takes every value from it, so the executor is only shown.
+    function fixedExecutor() {
+        return h('div', {class: 'field'},
+            h('div', {class: 'label-row'}, h('span', null, 'First executor'), info("Repair keeps the picker's original executors, so this cannot be changed.")),
+            h('p', {class: 'readonly-value'}, state.executor));
+    }
+
     function existingFields() {
         const repair = state.mode === 'repair';
+        const legacy = repair && !hasDefinition(state.layoutId);
         const picker = session.layouts.length
             ? h('div', {class: 'field'}, labelRow('layout', 'Existing picker', repair
-                ? 'Repair keeps existing color cues, enabled columns and fade times, and records no color values. Select the original groups and enter the original first executor.'
+                ? 'Repair rebuilds the layout, macros, images and links and keeps the existing color cues, enabled colors and fade times.'
                 : 'Loaded from the saved definition. Only changed assignments are recorded; "Refresh" reloads presets whose contents changed.'),
             layoutSelect(session.layouts, state.layoutId, id => { state.layoutId = id; loadExisting(); }, statusLabel))
             : h('p', {class: 'note'}, 'No Color Picker layouts were found in this show.');
-        return h('div', {class: 'fields'}, picker, executorField('Faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range.' + (repair ? '' : " Change it to move this picker's executors.")));
+        if (repair && !legacy) return h('div', {class: 'fields'}, picker, fixedExecutor());
+        return h('div', {class: 'fields'}, picker, executorField(legacy
+            ? "This picker has no saved definition: enter its original first executor, then select its original groups in their original order."
+            : "Faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Change it to move this picker's executors."));
     }
 
     function deleteFields() {
@@ -4038,7 +4075,6 @@ function deletionSummary() {
                 type: 'button',
                 class: 'chip',
                 'aria-pressed': String(state.groups.includes(group.id)),
-                disabled: state.mode === 'repair',
                 onclick: () => toggleGroup(group.id),
             }, `${group.id} \xb7 ${group.name}`))
             : [h('p', {class: 'note'}, session.groups.length ? 'No matching groups.' : 'Create groups in MA2, then reopen the plugin.')]));
@@ -4046,12 +4082,12 @@ function deletionSummary() {
 
     function groupRow(id, index) {
         const config = settings(id);
-        const editable = state.mode !== 'repair';
+        const repair = state.mode === 'repair';
         const move = (text, label, direction) => h('button', {
             type: 'button',
             class: 'icon-button',
             'aria-label': `${label}: ${config.name}`,
-            disabled: direction === -1 ? index === 0 : direction === 1 ? index === state.groups.length - 1 : !editable,
+            disabled: direction === -1 ? index === 0 : direction === 1 ? index === state.groups.length - 1 : false,
             onclick: () => direction ? moveGroup(index, direction) : toggleGroup(id),
         }, text);
         return h('li', {
@@ -4075,16 +4111,19 @@ function deletionSummary() {
             ondragend: event => { draggingId = null; event.target.closest('.group-row')?.classList.remove('dragging'); },
         }, '⠿'),
         h('span', {class: 'number'}, String(index + 1)),
-        h('div', {class: 'row-details'},
-            h('input', {value: config.name, maxLength: 32, 'aria-label': `Display name for Group ${id}`,
-                oninput: event => { config.name = event.target.value; changed(); }}),
-            h('small', null, `Group ${id} \xb7 ${sourceLabel[config.source]}`)),
+        repair
+            ? h('span', {class: 'row-name'}, config.name)
+            : h('div', {class: 'row-details'},
+                h('input', {value: config.name, maxLength: 32, 'aria-label': `Display name for Group ${id}`,
+                    oninput: event => { config.name = event.target.value; changed(); }}),
+                h('small', null, `Group ${id} \xb7 ${sourceLabel[config.source]}`)),
         move('↑', 'Move up', -1), move('↓', 'Move down', 1), move('\xd7', 'Remove', 0));
     }
 
     function render(container) {
         container.append(
-            h('div', {class: 'step-heading'}, h('h2', null, 'Groups & row order', state.mode === 'edit' && info('Executors are re-packed from the first executor in row order. Removing a group deletes its executor and sequence, and only works on pickers created with an ownership record.'))),
+            h('div', {class: 'step-heading'}, h('h2', null, 'Groups & row order', state.mode === 'repair' && info('Select the original groups of this picker, in their original order.'),
+                state.mode === 'edit' && info('Executors are re-packed from the first executor in row order. Removing a group deletes its executor and sequence, and only works on pickers created with an ownership record.'))),
             h('div', {class: 'groups-layout'},
                 h('div', {class: 'panel'},
                     h('label', {class: 'caption', for: 'search'}, 'Available groups'),
@@ -4120,7 +4159,8 @@ function deletionSummary() {
         name: 'groups',
         order: 2,
         title: 'Groups',
-        available: state => state.mode !== 'delete',
+        // Repair with a saved definition reads its groups from it; only a picker without one asks for them.
+        available: state => state.mode === 'create' || state.mode === 'edit' || state.mode === 'repair' && !hasDefinition(state.layoutId),
         render,
         errors,
         summary: () => {
@@ -4140,7 +4180,6 @@ function deletionSummary() {
         rgb: 'Automatic MA colors (ColorRGB1-3). Color wheels and amber/white channels are not touched.',
         wheel: 'Wheel percentage per color, 0-100. Empty is Off; zero is a valid value.',
         preset: 'Assign a Color Preset to each color, or Off to hide its button. For wheels, rings, RGBW/RGBA or several emitters use presets that contain only the intended attributes.',
-        repair: 'Repair keeps existing cues and enabled columns. Use Create new to change the color sources.',
     };
 
     function presetSelect(config, column) {
@@ -4159,7 +4198,6 @@ function deletionSummary() {
         }
         return h('select', {
             'aria-label': `${state.colors[column].name} preset for ${config.name}`,
-            disabled: state.mode === 'repair',
             value: String(config.presets[column]),
             onchange: event => { config.presets[column] = Number(event.target.value); changed({structure: true}); },
         }, options);
@@ -4170,7 +4208,6 @@ function deletionSummary() {
             h('input', {
                 type: 'number', min: 0, max: 100, step: 'any', placeholder: 'Off',
                 value: config.wheelValues[column] >= 0 ? String(config.wheelValues[column]) : '',
-                disabled: state.mode === 'repair',
                 'aria-label': `${state.colors[column].name} wheel percentage for ${config.name}`,
                 oninput: event => {
                     config.wheelValues[column] = event.target.value.trim() === '' ? -1 : Number(event.target.value);
@@ -4184,7 +4221,6 @@ function deletionSummary() {
         const color = columns.selected();
         const column = state.colors.indexOf(color);
         const config = state.editGroup === null ? null : settings(state.editGroup);
-        const locked = state.mode === 'repair';
         const original = originalColors.get(color.key);
         const modified = original && (original.name !== color.name || original.rgb.some((value, index) => value !== color.rgb[index]));
         $('#side-panel').hidden = false;
@@ -4197,8 +4233,8 @@ function deletionSummary() {
                     : config.source === 'wheel' ? wheelInput(config, column)
                         : h('p', {class: 'note'}, 'Automatic RGB \u2013 nothing to assign.'),
             h('div', {class: 'inspector-actions'},
-                h('button', {type: 'button', disabled: locked, onclick: () => columns.edit(color)}, 'Edit color'),
-                h('button', {type: 'button', disabled: locked || !modified, title: 'Restore the original name and RGB color; keep row assignments',
+                h('button', {type: 'button', onclick: () => columns.edit(color)}, 'Edit color'),
+                h('button', {type: 'button', disabled: !modified, title: 'Restore the original name and RGB color; keep row assignments',
                     onclick: () => { color.name = original.name; color.rgb = [...original.rgb]; changed({structure: true}); }}, 'Default')),
             );
     }
@@ -4239,17 +4275,16 @@ function deletionSummary() {
     }
 
     function controls(config) {
-        const locked = state.mode === 'repair';
-        const sourceNote = locked ? sourceHelp.repair : sourceHelp[config.source];
+        const sourceNote = sourceHelp[config.source];
         const option = (value, text) => h('option', {value}, text);
         return [
             h('div', {class: 'controls-row'},
                 h('label', null, h('span', {class: 'label-row'}, 'Color source', info(sourceNote)), h('select', {
-                    disabled: locked, value: config.source,
+                    value: config.source,
                     onchange: event => { config.source = event.target.value; changed({structure: true}); },
                 }, option('rgb', 'RGB – MA colors'), option('preset', 'Color presets – wheels / mixed'), option('wheel', 'Wheel value – percent'))),
                 config.source === 'wheel' && h('label', null, 'Wheel attribute', h('select', {
-                    disabled: locked, value: config.wheelAttribute,
+                    value: config.wheelAttribute,
                     onchange: event => { config.wheelAttribute = event.target.value; changed({structure: true}); },
                 }, option('Color1', 'Color1 \u2013 wheel 1'), option('Color2', 'Color2 \u2013 wheel 2'), option('Color3', 'Color3 \u2013 wheel 3'))),
                 h('button', {type: 'button', class: 'secondary', disabled: !rowCopy.canCopy(config), onclick: rowCopy.copy,
@@ -4264,7 +4299,6 @@ function deletionSummary() {
     function render(container) {
         if (!state.groups.includes(state.editGroup)) state.editGroup = state.groups[0] ?? null;
         const config = state.editGroup === null ? null : settings(state.editGroup);
-        const locked = state.mode === 'repair';
         container.append(
             h('div', {class: 'step-heading'}, h('h2', null, 'Colors by group')),
             config
@@ -4272,7 +4306,7 @@ function deletionSummary() {
                 : h('p', {class: 'empty'}, 'Choose at least one group in the previous step.'),
             ...(config ? controls(config).filter(Boolean) : []),
             h('div', {class: 'color-toolbar'},
-                h('button', {type: 'button', class: 'link', disabled: locked || state.colors.length >= 24, onclick: () => columns.edit(null)}, '+ Add color'),
+                h('button', {type: 'button', class: 'link', disabled: state.colors.length >= 24, onclick: () => columns.edit(null)}, '+ Add color'),
                 h('span', {class: 'count'}, h('span', {id: 'palette-count', class: 'caption'}), info('Drag cards to reorder the columns for every group.', 'left'))),
             h('div', {id: 'colors', class: 'color-grid'}));
         renderGrid();
@@ -4282,7 +4316,7 @@ function deletionSummary() {
     function errors() {
         for (const id of state.groups) {
             const row = settings(id), name = row.name.trim();
-            if (state.mode !== 'repair' && row.source === 'preset') {
+            if (row.source === 'preset') {
                 if (!row.presets.some(preset => preset > 0)) return [`Enable at least one color in ${name}.`];
                 if (row.presets.some(preset => preset !== 0 && !session.presets.some(item => item.id === preset))) {
                     return [`Assign existing Color Presets or Off in ${name}.`];
@@ -4301,7 +4335,8 @@ function deletionSummary() {
         name: 'colors',
         order: 3,
         title: 'Colors',
-        available: state => state.mode !== 'delete',
+        // Repair and Delete never edit colors; Repair takes them from the saved definition.
+        available: state => state.mode === 'create' || state.mode === 'edit',
         render,
         // Value edits (wheel percent, name) only need the cards redrawn, not the inspector the user is typing in.
         refresh: renderGrid,
@@ -4314,7 +4349,7 @@ function deletionSummary() {
     const maxTimes = 12;
     const gapFields = [['columnGap', 'Horizontal gap'], ['rowGap', 'Vertical gap'], ['allGap', 'ALL row gap']];
 
-    function fadeCard(locked) {
+    function fadeCard() {
         const add = () => {
             const message = layoutSettings.addTime($('#new-fade').value);
             if (message) { status(message, true); return; }
@@ -4325,26 +4360,26 @@ function deletionSummary() {
             h('h3', null, 'Fade buttons ', info('The yellow chip is the starting fade. These buttons also appear in the MA2 layout and set the fade for the next color changes. Up to 12 times, 0-60 seconds.')),
             h('div', {class: 'chips', role: 'group', 'aria-label': 'Fade times'}, state.fadeTimes.map(time => h('span',
                 {class: 'chip fade-chip' + (time === Number(state.fade) ? ' selected' : '')},
-                h('button', {type: 'button', class: 'chip-main', disabled: locked, 'aria-pressed': String(time === Number(state.fade)),
+                h('button', {type: 'button', class: 'chip-main', 'aria-pressed': String(time === Number(state.fade)),
                     onclick: () => { state.fade = String(time); changed({structure: true}); }}, `${time} s`),
                 h('button', {type: 'button', class: 'chip-remove', 'aria-label': `Remove fade time ${time} seconds`,
-                    disabled: locked || state.fadeTimes.length === 1,
+                    disabled: state.fadeTimes.length === 1,
                     onclick: () => { layoutSettings.removeTime(time); changed({structure: true}); }}, '\xd7')))),
             h('div', {class: 'fade-add'},
                 h('input', {id: 'new-fade', type: 'number', min: 0, max: 60, step: '0.001', placeholder: 'Seconds', 'aria-label': 'New fade time',
-                    value: state.pendingFade, disabled: locked,
+                    value: state.pendingFade,
                     oninput: event => { state.pendingFade = event.target.value; },
                     onkeydown: event => { if (event.key === 'Enter') add(); }}),
-                h('button', {type: 'button', disabled: locked || state.fadeTimes.length >= maxTimes, onclick: add}, '+ Add time'),
+                h('button', {type: 'button', disabled: state.fadeTimes.length >= maxTimes, onclick: add}, '+ Add time'),
                 h('span', {class: 'caption'}, `${state.fadeTimes.length} / ${maxTimes}`)));
     }
 
     // Slider and number box edit the same state value; each updates the other in place so typing keeps focus.
-    function gapRow([key, label], locked) {
+    function gapRow([key, label]) {
         const typed = Number(state.spacing[key]);
-        const range = h('input', {type: 'range', min: 0, max: 10, step: '0.05', disabled: locked, 'aria-label': `${label} slider`,
+        const range = h('input', {type: 'range', min: 0, max: 10, step: '0.05', 'aria-label': `${label} slider`,
             value: String(Number.isFinite(typed) ? Math.min(10, Math.max(0, typed)) : 0)});
-        const number = h('input', {type: 'number', min: 0, max: 10, step: '0.05', disabled: locked, 'aria-label': label, value: state.spacing[key]});
+        const number = h('input', {type: 'number', min: 0, max: 10, step: '0.05', 'aria-label': label, value: state.spacing[key]});
         range.oninput = () => { number.value = range.value; state.spacing[key] = range.value; changed(); };
         number.oninput = () => {
             state.spacing[key] = number.value;
@@ -4355,22 +4390,21 @@ function deletionSummary() {
     }
 
     function render(container) {
-        const locked = state.mode === 'repair';
         container.append(
             h('div', {class: 'step-heading with-action'},
-                h('h2', null, 'Layout settings', locked && info('Repair keeps the existing fade times and spacing.')),
-                h('button', {type: 'button', disabled: locked, onclick: () => { layoutSettings.reset(); changed({structure: true}); }}, 'Reset defaults')),
-            fadeCard(locked),
+                h('h2', null, 'Layout settings'),
+                h('button', {type: 'button', onclick: () => { layoutSettings.reset(); changed({structure: true}); }}, 'Reset defaults')),
+            fadeCard(),
             h('section', {class: 'panel'},
                 h('h3', null, 'Button spacing ', info('Layout units: one button is 1 unit wide and high. Zero places the buttons edge to edge.')),
-                gapFields.map(field => gapRow(field, locked))));
+                gapFields.map(gapRow)));
     }
 
     registerStep({
         name: 'layout',
         order: 4,
         title: 'Layout',
-        available: state => state.mode !== 'delete',
+        available: state => state.mode === 'create' || state.mode === 'edit',
         render,
         errors: () => [layoutSettings.check()].filter(Boolean),
         summary: () => `${state.fadeTimes.length} fade times · Default ${state.fade} s · gaps ${state.spacing.columnGap} / ${state.spacing.rowGap} / ${state.spacing.allGap}`,
@@ -4434,6 +4468,7 @@ function deletionSummary() {
         container.append(h('div', {class: 'review'},
             h('div', {class: 'step-heading'}, h('h2', null, 'Review & Save')),
             risk && h('div', {class: `warning-banner ${risk.kind}`, role: 'alert'}, risk.lines.map(line => h('p', null, line))),
+            state.mode === 'repair' && h('div', {class: 'notice'}, h('p', null, 'Repair rebuilds the layout, macros, images, links and labels. It keeps the existing color cues, enabled colors and fade times.')),
             deleting
                 ? [h('article', {class: 'summary-card'}, h('div', {class: 'summary-text'}, h('strong', null, destination.title), h('span', null, destination.summary(state))), edit(destination, 'Edit')),
                     deletionSummary()]
@@ -4699,7 +4734,7 @@ function renderFooter() {
     const deleting = state.mode === 'delete';
     $('#back').disabled = state.busy || state.ended || list.indexOf(current) <= 0;
     $('#step-count').textContent = `Step ${steps.indexOf(current) + 1} of ${steps.length}`;
-    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : 'Generate Color Picker';
+    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : state.mode === 'repair' ? 'Repair picker' : 'Generate Color Picker';
     $('#next').classList.toggle('primary', !(deleting && !next));
     $('#next').classList.toggle('danger', deleting && !next);
     $('#next').disabled = state.busy || state.ended || stepErrors(current).length > 0;

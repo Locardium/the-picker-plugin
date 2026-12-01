@@ -56,6 +56,7 @@
         container.append(h('div', {class: 'review'},
             h('div', {class: 'step-heading'}, h('h2', null, 'Review & Save')),
             risk && h('div', {class: `warning-banner ${risk.kind}`, role: 'alert'}, risk.lines.map(line => h('p', null, line))),
+            state.mode === 'repair' && h('div', {class: 'notice'}, h('p', null, 'Repair rebuilds the layout, macros, images, links and labels. It keeps the existing color cues, enabled colors and fade times.')),
             deleting
                 ? [h('article', {class: 'summary-card'}, h('div', {class: 'summary-text'}, h('strong', null, destination.title), h('span', null, destination.summary(state))), edit(destination, 'Edit')),
                     deletionSummary()]

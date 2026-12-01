@@ -115,11 +115,10 @@ const columns = (() => {
     }
 
     function card(color, index, config, current) {
-        const locked = state.mode === 'repair';
         const label = assignment(config, index);
         return h('article', {
             class: 'color-card' + (color === current ? ' selected' : '') + (label.off ? ' off' : ''),
-            draggable: !locked,
+            draggable: true,
             ondragstart: event => {
                 draggingKey = color.key;
                 event.dataTransfer.effectAllowed = 'move';
@@ -131,7 +130,7 @@ const columns = (() => {
                 document.querySelectorAll('.color-card').forEach(node => node.classList.remove('dragging', 'drop-target'));
             },
             ondragover: event => {
-                if (!draggingKey || locked) return;
+                if (!draggingKey) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 event.currentTarget.classList.add('drop-target');
@@ -153,7 +152,7 @@ const columns = (() => {
             h('span', {class: 'color-card-title'}, color.name),
             h('span', {class: 'color-card-assigned'}, label.text))),
         h('button', {type: 'button', class: 'remove-color', 'aria-label': `Delete color: ${color.name}`,
-            disabled: locked || state.colors.length === 1, onclick: () => remove(index)}, '\xd7'));
+            disabled: state.colors.length === 1, onclick: () => remove(index)}, '\xd7'));
     }
 
     function render(config) {

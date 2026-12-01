@@ -10,7 +10,7 @@ First public release.
 - Setup wizard that opens in the browser: Destination, Groups, Colors, Layout and Review & Save, with a live layout preview, a color inspector and a saved draft. It is a single local HTML file with no server and no external resources.
 - **Create** a picker from up to 8 groups and up to 24 color columns, with RGB, Color preset or wheel-value sources per row.
 - **Edit** pickers built by the plugin: change colors, sources, fade times and spacing, add or remove groups, and move the picker's executors to a new first executor.
-- **Repair** an existing picker's links and layout while keeping its cues.
+- **Repair** an existing picker's links and layout while keeping its cues, enabled colors and fade times. A picker with a saved definition goes straight from Destination to Review; an older one without it asks for its original first executor and groups.
 - **Delete** a picker. Only objects listed in the picker's ownership record, and still unchanged, are removed. Removing groups in Edit follows the same rule.
 - Fade-time buttons (default 0, 0.25, 0.5, 1, 5 and 10 seconds; a new picker starts at 0 s) and adjustable button spacing.
 - Warnings and confirmations before destructive actions (Delete, and Edit when groups are added or removed).

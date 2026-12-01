@@ -1215,6 +1215,33 @@ ol {
     background: var(--error-soft);
 }
 
+.notice {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--accent-line);
+    border-radius: 10px;
+    background: var(--accent-soft);
+}
+
+.notice p {
+    margin: 0;
+    color: var(--ink);
+}
+
+.readonly-value {
+    margin: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--muted);
+}
+
+.row-name {
+    flex: 1;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
 .warning-banner p {
     margin: 0 0 6px;
     color: var(--ink);

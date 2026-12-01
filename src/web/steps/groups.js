@@ -43,7 +43,6 @@
                 type: 'button',
                 class: 'chip',
                 'aria-pressed': String(state.groups.includes(group.id)),
-                disabled: state.mode === 'repair',
                 onclick: () => toggleGroup(group.id),
             }, `${group.id} \xb7 ${group.name}`))
             : [h('p', {class: 'note'}, session.groups.length ? 'No matching groups.' : 'Create groups in MA2, then reopen the plugin.')]));
@@ -51,12 +50,12 @@
 
     function groupRow(id, index) {
         const config = settings(id);
-        const editable = state.mode !== 'repair';
+        const repair = state.mode === 'repair';
         const move = (text, label, direction) => h('button', {
             type: 'button',
             class: 'icon-button',
             'aria-label': `${label}: ${config.name}`,
-            disabled: direction === -1 ? index === 0 : direction === 1 ? index === state.groups.length - 1 : !editable,
+            disabled: direction === -1 ? index === 0 : direction === 1 ? index === state.groups.length - 1 : false,
             onclick: () => direction ? moveGroup(index, direction) : toggleGroup(id),
         }, text);
         return h('li', {
@@ -80,16 +79,19 @@
             ondragend: event => { draggingId = null; event.target.closest('.group-row')?.classList.remove('dragging'); },
         }, '⠿'),
         h('span', {class: 'number'}, String(index + 1)),
-        h('div', {class: 'row-details'},
-            h('input', {value: config.name, maxLength: 32, 'aria-label': `Display name for Group ${id}`,
-                oninput: event => { config.name = event.target.value; changed(); }}),
-            h('small', null, `Group ${id} \xb7 ${sourceLabel[config.source]}`)),
+        repair
+            ? h('span', {class: 'row-name'}, config.name)
+            : h('div', {class: 'row-details'},
+                h('input', {value: config.name, maxLength: 32, 'aria-label': `Display name for Group ${id}`,
+                    oninput: event => { config.name = event.target.value; changed(); }}),
+                h('small', null, `Group ${id} \xb7 ${sourceLabel[config.source]}`)),
         move('↑', 'Move up', -1), move('↓', 'Move down', 1), move('\xd7', 'Remove', 0));
     }
 
     function render(container) {
         container.append(
-            h('div', {class: 'step-heading'}, h('h2', null, 'Groups & row order', state.mode === 'edit' && info('Executors are re-packed from the first executor in row order. Removing a group deletes its executor and sequence, and only works on pickers created with an ownership record.'))),
+            h('div', {class: 'step-heading'}, h('h2', null, 'Groups & row order', state.mode === 'repair' && info('Select the original groups of this picker, in their original order.'),
+                state.mode === 'edit' && info('Executors are re-packed from the first executor in row order. Removing a group deletes its executor and sequence, and only works on pickers created with an ownership record.'))),
             h('div', {class: 'groups-layout'},
                 h('div', {class: 'panel'},
                     h('label', {class: 'caption', for: 'search'}, 'Available groups'),
@@ -125,7 +127,8 @@
         name: 'groups',
         order: 2,
         title: 'Groups',
-        available: state => state.mode !== 'delete',
+        // Repair with a saved definition reads its groups from it; only a picker without one asks for them.
+        available: state => state.mode === 'create' || state.mode === 'edit' || state.mode === 'repair' && !hasDefinition(state.layoutId),
         render,
         errors,
         summary: () => {

@@ -89,15 +89,26 @@ function deletionSummary() {
                 oninput: event => { state.executor = event.target.value; changed(); }}));
     }
 
+    // Repair of a picker with a saved definition takes every value from it, so the executor is only shown.
+    function fixedExecutor() {
+        return h('div', {class: 'field'},
+            h('div', {class: 'label-row'}, h('span', null, 'First executor'), info("Repair keeps the picker's original executors, so this cannot be changed.")),
+            h('p', {class: 'readonly-value'}, state.executor));
+    }
+
     function existingFields() {
         const repair = state.mode === 'repair';
+        const legacy = repair && !hasDefinition(state.layoutId);
         const picker = session.layouts.length
             ? h('div', {class: 'field'}, labelRow('layout', 'Existing picker', repair
-                ? 'Repair keeps existing color cues, enabled columns and fade times, and records no color values. Select the original groups and enter the original first executor.'
+                ? 'Repair rebuilds the layout, macros, images and links and keeps the existing color cues, enabled colors and fade times.'
                 : 'Loaded from the saved definition. Only changed assignments are recorded; "Refresh" reloads presets whose contents changed.'),
             layoutSelect(session.layouts, state.layoutId, id => { state.layoutId = id; loadExisting(); }, statusLabel))
             : h('p', {class: 'note'}, 'No Color Picker layouts were found in this show.');
-        return h('div', {class: 'fields'}, picker, executorField('Faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range.' + (repair ? '' : " Change it to move this picker's executors.")));
+        if (repair && !legacy) return h('div', {class: 'fields'}, picker, fixedExecutor());
+        return h('div', {class: 'fields'}, picker, executorField(legacy
+            ? "This picker has no saved definition: enter its original first executor, then select its original groups in their original order."
+            : "Faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Change it to move this picker's executors."));
     }
 
     function deleteFields() {
