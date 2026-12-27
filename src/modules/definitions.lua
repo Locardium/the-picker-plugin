@@ -56,7 +56,8 @@ return {order=23,install=function(panel)
         local values={}
         for _,id in ipairs(panel.repairLayouts) do
             local ok,definition=pcall(panel.readDefinition,id)
-            if ok then values[#values+1]=panel.definitionJson(definition) end
+            if ok then values[#values+1]=panel.definitionJson(definition)
+            else panel.log('ERROR','Layout '..id..' cannot be edited: '..tostring(definition)) end
         end
         return '['..table.concat(values,',')..']'
     end

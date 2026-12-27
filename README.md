@@ -66,6 +66,7 @@ Copying new files does not reload a plugin: import the XML again after updating.
 
 - Pickers that were not created by this plugin can be repaired but not edited or deleted automatically.
 - The configuration file is treated as data and never executed.
+- Errors and decisions are kept in `importexport/the-picker-plugin.log`, on the PC that runs the plugin. It includes the show name, the host name and the names of your groups, so read it before sharing it. At 1 MB it is renamed to `the-picker-plugin-old.log` and a new one starts.
 
 ## How it is built
 

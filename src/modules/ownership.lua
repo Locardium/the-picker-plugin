@@ -254,7 +254,9 @@ return {order=24,install=function(panel)
     function panel.deletableLayoutsJson()
         local layouts={}
         for _,id in ipairs(panel.repairLayouts) do
-            if pcall(panel.readOwnership,id) then layouts[#layouts+1]=id end
+            local ok,reason=pcall(panel.readOwnership,id)
+            if ok then layouts[#layouts+1]=id
+            else panel.log('ERROR','Layout '..id..' cannot be checked or deleted: '..tostring(reason)) end
         end
         return '['..table.concat(layouts,',')..']'
     end

@@ -47,19 +47,21 @@ installModules()
 
 local function start()
     if ThePickerPluginActive then
-        gma.gui.msgbox('The Picker Plugin','A configuration session is already open. Finish or cancel it first.')
+        panel.inform('ERROR','A configuration session is already open. Finish or cancel it first.')
         return
     end
     ThePickerPluginActive=true
     gma.feedback('The Picker Plugin v'..panel.version..' - '..(panel.repository:gsub('^https?://','')))
+    panel.startLog()
     local ok,reason=pcall(panel.openWeb)
     ThePickerPluginActive=false
     -- Whatever ended the session (OK, Cancel or an error), its page and marker file must not outlive it.
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
-    if not ok then gma.gui.msgbox('The Picker Plugin',tostring(reason)) end
+    if not ok then panel.inform('ERROR',tostring(reason)) end
 end
 
 return start, function()
+    if ThePickerPluginActive then panel.log('ERROR','The plugin was stopped before it finished.') end
     ThePickerPluginActive=false
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
 end

@@ -23,7 +23,9 @@ return {order=26,install=function(panel)
             ..table.concat(addresses,'\n')
             ..'\n\nGroups, fixtures, presets, pages and plugin files are kept.'
             ..'\nAny changed, replaced or unverifiable object blocks the entire deletion.'
-        if not gma.gui.confirm('The Picker Plugin - delete owned objects',text) then return false end
+        local confirmed=gma.gui.confirm('The Picker Plugin - delete owned objects',text)
+        panel.log('DECISION',(confirmed and 'Confirmed: ' or 'Cancelled: ')..text)
+        if not confirmed then return false end
         -- Re-read the durable record after confirmation and verify every object
         -- before the first Delete. A stale HTML/plan cannot authorize new targets.
         local current=panel.readOwnership(plan.layout)
@@ -52,7 +54,7 @@ return {order=26,install=function(panel)
         end)
         bar.stop()
         if not ok then error(result,0) end
-        gma.gui.msgbox('The Picker Plugin','Deleted '..result..' verified plugin objects from Layout '..plan.layout..'.\nGroups, fixtures, presets and pages were kept.')
+        panel.inform('RESULT','Deleted '..result..' verified plugin objects from Layout '..plan.layout..'.\nGroups, fixtures, presets and pages were kept.')
         return true
     end
 end}

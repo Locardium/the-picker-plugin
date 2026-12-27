@@ -209,7 +209,9 @@ return {order=25, install=function(panel)
             .. (config.edit and '\nChanged color cues to record: '..config.changedCount..'. Existing executors and sequences are reused.'
                 or repair and '\nExisting color cues and enabled columns will be preserved.' or '\nUses each row\'s RGB or preset assignments.')
             .. '\nThis clears the programmer. Save your work before continuing.'
-        if not gma.gui.confirm('The Picker Plugin', text) then return end
+        local confirmed=gma.gui.confirm('The Picker Plugin', text)
+        panel.log('DECISION',(confirmed and 'Confirmed: ' or 'Cancelled: ')..text)
+        if not confirmed then return end
         gma.cmd('SelectDrive 1')
         gma.cmd('BlindEdit On')
         -- One step per phase item buildPicker and the edit steps report; the bar is stopped right after the pcall.
@@ -238,6 +240,7 @@ return {order=25, install=function(panel)
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
         panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning
+        panel.log('RESULT',panel.status)
         panel.refreshInventory(); panel.saveSettings(); panel.render()
     end
 

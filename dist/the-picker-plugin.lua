@@ -526,7 +526,8 @@ return {order=23,install=function(panel)
         local values={}
         for _,id in ipairs(panel.repairLayouts) do
             local ok,definition=pcall(panel.readDefinition,id)
-            if ok then values[#values+1]=panel.definitionJson(definition) end
+            if ok then values[#values+1]=panel.definitionJson(definition)
+            else panel.log('ERROR','Layout '..id..' cannot be edited: '..tostring(definition)) end
         end
         return '['..table.concat(values,',')..']'
     end
@@ -641,7 +642,9 @@ return {order=26,install=function(panel)
             ..table.concat(addresses,'\n')
             ..'\n\nGroups, fixtures, presets, pages and plugin files are kept.'
             ..'\nAny changed, replaced or unverifiable object blocks the entire deletion.'
-        if not gma.gui.confirm('The Picker Plugin - delete owned objects',text) then return false end
+        local confirmed=gma.gui.confirm('The Picker Plugin - delete owned objects',text)
+        panel.log('DECISION',(confirmed and 'Confirmed: ' or 'Cancelled: ')..text)
+        if not confirmed then return false end
         -- Re-read the durable record after confirmation and verify every object
         -- before the first Delete. A stale HTML/plan cannot authorize new targets.
         local current=panel.readOwnership(plan.layout)
@@ -670,7 +673,7 @@ return {order=26,install=function(panel)
         end)
         bar.stop()
         if not ok then error(result,0) end
-        gma.gui.msgbox('The Picker Plugin','Deleted '..result..' verified plugin objects from Layout '..plan.layout..'.\nGroups, fixtures, presets and pages were kept.')
+        panel.inform('RESULT','Deleted '..result..' verified plugin objects from Layout '..plan.layout..'.\nGroups, fixtures, presets and pages were kept.')
         return true
     end
 end}
@@ -877,6 +880,51 @@ return {order=21,install=function(panel)
         panel.validateLayoutOptions(config)
         config.gotoSuffix=' Fade $TPPW_FADE_'..config.layout
         config.buildLayoutExtras=buildControls
+    end
+end}
+end)
+registerModule("log", function()
+-- Keeps a text file with every session, decision and error, so a problem can be read after its message is closed.
+return {order=2,install=function(panel)
+    local maxBytes=1048576
+
+    local function logPath(suffix)
+        return tostring(gma.show.getvar('PATH'))..'/importexport/the-picker-plugin'..(suffix or '')..'.log'
+    end
+
+    -- A log that cannot be written must never stop the work it describes, so failures are ignored here.
+    function panel.log(kind,text)
+        pcall(function()
+            local file=io.open(logPath(),'ab')
+            if not file then return end
+            local lines=tostring(text):gsub('\r',''):gsub('\n+$',''):gsub('\n+','\r\n    ')
+            file:write(os.date('%Y-%m-%d %H:%M:%S')..' '..kind..': '..lines..'\r\n')
+            file:close()
+        end)
+    end
+
+    function panel.warn(text)
+        panel.log('ERROR',text)
+        gma.feedback('The Picker Plugin: '..text)
+    end
+
+    function panel.inform(kind,text)
+        panel.log(kind,text)
+        gma.gui.msgbox('The Picker Plugin',text)
+    end
+
+    -- One previous file is kept, so the log never takes more than about twice the limit.
+    function panel.startLog()
+        pcall(function()
+            local file=io.open(logPath(),'rb')
+            if not file then return end
+            local size=file:seek('end');file:close()
+            if size<maxBytes then return end
+            os.remove(logPath('-old'))
+            os.rename(logPath(),logPath('-old'))
+        end)
+        panel.log('SESSION','The Picker Plugin v'..panel.version..', MA2 '..tostring(gma.show.getvar('VERSION'))
+            ..', show '..tostring(gma.show.getvar('SHOWFILE'))..', host '..tostring(gma.show.getvar('HOSTNAME')))
     end
 end}
 end)
@@ -1137,7 +1185,9 @@ return {order=24,install=function(panel)
     function panel.deletableLayoutsJson()
         local layouts={}
         for _,id in ipairs(panel.repairLayouts) do
-            if pcall(panel.readOwnership,id) then layouts[#layouts+1]=id end
+            local ok,reason=pcall(panel.readOwnership,id)
+            if ok then layouts[#layouts+1]=id
+            else panel.log('ERROR','Layout '..id..' cannot be checked or deleted: '..tostring(reason)) end
         end
         return '['..table.concat(layouts,',')..']'
     end
@@ -1398,7 +1448,9 @@ return {order=25, install=function(panel)
             .. (config.edit and '\nChanged color cues to record: '..config.changedCount..'. Existing executors and sequences are reused.'
                 or repair and '\nExisting color cues and enabled columns will be preserved.' or '\nUses each row\'s RGB or preset assignments.')
             .. '\nThis clears the programmer. Save your work before continuing.'
-        if not gma.gui.confirm('The Picker Plugin', text) then return end
+        local confirmed=gma.gui.confirm('The Picker Plugin', text)
+        panel.log('DECISION',(confirmed and 'Confirmed: ' or 'Cancelled: ')..text)
+        if not confirmed then return end
         gma.cmd('SelectDrive 1')
         gma.cmd('BlindEdit On')
         -- One step per phase item buildPicker and the edit steps report; the bar is stopped right after the pcall.
@@ -1427,6 +1479,7 @@ return {order=25, install=function(panel)
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
         panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning
+        panel.log('RESULT',panel.status)
         panel.refreshInventory(); panel.saveSettings(); panel.render()
     end
 
@@ -5206,19 +5259,21 @@ installModules()
 
 local function start()
     if ThePickerPluginActive then
-        gma.gui.msgbox('The Picker Plugin','A configuration session is already open. Finish or cancel it first.')
+        panel.inform('ERROR','A configuration session is already open. Finish or cancel it first.')
         return
     end
     ThePickerPluginActive=true
     gma.feedback('The Picker Plugin v'..panel.version..' - '..(panel.repository:gsub('^https?://','')))
+    panel.startLog()
     local ok,reason=pcall(panel.openWeb)
     ThePickerPluginActive=false
     -- Whatever ended the session (OK, Cancel or an error), its page and marker file must not outlive it.
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
-    if not ok then gma.gui.msgbox('The Picker Plugin',tostring(reason)) end
+    if not ok then panel.inform('ERROR',tostring(reason)) end
 end
 
 return start, function()
+    if ThePickerPluginActive then panel.log('ERROR','The plugin was stopped before it finished.') end
     ThePickerPluginActive=false
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
 end
