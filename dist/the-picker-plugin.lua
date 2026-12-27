@@ -712,6 +712,165 @@ return {order=5,install=function(panel)
     end
 end}
 end)
+registerModule("fixtures", function()
+-- Color wheels of the patched fixtures: which fixture types a group uses and the DMX position of each slot.
+return {order=22,install=function(panel)
+    local maxBytes=33554432
+
+    local function attribute(tag,name)
+        local value=tag:match('%s'..name..'="([^"]*)"')
+        return value and xmlUnescape(value)
+    end
+
+    local function exportXml(objects,filename)
+        local root=gma.show.getvar('PATH')
+        local path=root..'/importexport/'..filename
+        os.remove(path)
+        gma.cmd('Export '..objects..' '..quote(filename)..' /o /nc /p='..quote(root..'/importexport'))
+        gma.sleep(0.05)
+        local file=io.open(path,'rb')
+        if not file then error('MA2 did not export '..objects..'.',0) end
+        local data=file:read(maxBytes+1);file:close()
+        os.remove(path)
+        if not data or #data>maxBytes then error('The export of '..objects..' is too large.',0) end
+        return data
+    end
+
+    -- Slots keep the first position listed for them; later ones are repeats, split colors or shakes.
+    local function readSlots(channel,wheel,wheelName)
+        local media={}
+        for tag in wheel:gmatch('<Slot%s([^>]*)>') do media[#media+1]=' '..tag end
+        local highest=0
+        for value in channel:gmatch('%sto_dmx="(%d+)"') do highest=math.max(highest,tonumber(value)) end
+        local fullScale=highest>65535 and 16777215 or highest>255 and 65535 or 255
+        local slots,used={},{}
+        for head,body in channel:gmatch('<ChannelFunction(%s[^>]*)>(.-)</ChannelFunction>') do
+            -- Spin, random and audio functions share the channel under another subattribute.
+            if (attribute(head,'subattribute') or wheelName):upper()==wheelName then
+                for set in body:gmatch('<ChannelSet(%s[^>]*)>') do
+                    local first,last=tonumber(attribute(set,'from_dmx')),tonumber(attribute(set,'to_dmx'))
+                    local name=attribute(set,'name') or ''
+                    local index=tonumber(attribute(set,'slot_index'))
+                    if not index then
+                        for position,tag in ipairs(media) do
+                            if (attribute(tag,'media_name') or ''):lower()==name:lower() then index=position-1;break end
+                        end
+                    end
+                    -- slot_from/slot_to say how far the wheel is from the slot's center across this range.
+                    local from,to=tonumber(attribute(set,'slot_from')) or 0,tonumber(attribute(set,'slot_to')) or 0
+                    if first and last and index and from*to<=0 and not used[index] then
+                        used[index]=true
+                        local tag=media[index+1] or ''
+                        local red,green,blue=attribute(tag,'r'),attribute(tag,'g'),attribute(tag,'b')
+                        -- MA2 leaves out channels at 255, so a slot without any of them has no known color.
+                        local rgb=(red or green or blue) and {tonumber(red) or 255,tonumber(green) or 255,tonumber(blue) or 255} or nil
+                        local position=from==to and (first+last)/2 or first+(last-first)*from/(from-to)
+                        local value=math.floor(position/fullScale*100000+0.5)/1000
+                        name=name:gsub('%s*%(%d+%)$','')
+                        slots[#slots+1]={name=name~='' and name or attribute(tag,'media_name') or 'Slot '..index,rgb=rgb,value=value}
+                    end
+                end
+            end
+        end
+        return slots
+    end
+
+    function panel.parseFixtureType(xml)
+        local result={mixes=xml:find('<ChannelType[^>]-%sattribute="COLORRGB1"')~=nil or xml:find('<ChannelType[^>]-%sattribute="COLORMIX')~=nil,wheels={}}
+        for number=1,3 do
+            local name='COLOR'..number
+            local channel=xml:match('<ChannelType[^>]-%sattribute="'..name..'"[^>]*>.-</ChannelType>')
+            local wheel=xml:match('<Wheel[^>]-%sattribute="'..name..'"[^>]*>.-</Wheel>') or ''
+            local slots=channel and readSlots(channel,wheel,name) or {}
+            if #slots>1 then result.wheels[#result.wheels+1]={attribute='Color'..number,slots=slots} end
+        end
+        return result
+    end
+
+    -- "Fixture Type" reads like "2 BEAM 250W 19CH": pool number, then name.
+    local function fixtureTypeOf(address)
+        local object=handle(address)
+        if not object then return nil end
+        for index=0,gma.show.property.amount(object)-1 do
+            if gma.show.property.name(object,index)=='Fixture Type' then
+                local id,name=tostring(gma.show.property.get(object,index) or ''):match('^%s*(%d+)%s*(.*)$')
+                return tonumber(id),name
+            end
+        end
+        return nil
+    end
+
+    local function groupFixtures(xml)
+        local groups={}
+        local position=xml:find('<Group%s')
+        while position do
+            local following=xml:find('<Group%s',position+1)
+            local block=xml:sub(position,(following or #xml+1)-1)
+            local index=tonumber(block:match('^<Group%s[^>]-index="(%d+)"'))
+            -- Layout elements repeat the members of the group, so only the member list is read.
+            local members=block:match('<Subfixtures>(.-)</Subfixtures>') or ''
+            local fixtures,seen={},{}
+            for tag in members:gmatch('<Subfixture(%s[^>]*)>') do
+                local fixture,channel=attribute(tag,'fix_id'),attribute(tag,'cha_id')
+                local address=fixture and 'Fixture '..fixture or channel and 'Channel '..channel
+                if address and not seen[address] then seen[address]=true;fixtures[#fixtures+1]=address end
+            end
+            if index then groups[index+1]=fixtures end
+            position=following
+        end
+        return groups
+    end
+
+    -- Detection only suggests values: any problem is reported and the wizard keeps working without it.
+    function panel.readGroupWheels()
+        local types,order,groups={},{},{}
+        local function scan()
+            if #panel.availableGroups==0 then return end
+            local first,last=panel.availableGroups[1],panel.availableGroups[#panel.availableGroups]
+            local members=groupFixtures(exportXml('Group '..first..(last~=first and ' Thru '..last or ''),'the-picker-plugin-groups.xml'))
+            for _,group in ipairs(panel.availableGroups) do
+                local ids,seen={},{}
+                for _,address in ipairs(members[group] or {}) do
+                    local id,name=fixtureTypeOf(address)
+                    if id and not types[id] then types[id]={id=id,name=name};order[#order+1]=id end
+                    if id and not seen[id] then seen[id]=true;ids[#ids+1]=id end
+                end
+                groups[#groups+1]={group=group,types=ids}
+            end
+        end
+        local ok,reason=pcall(scan)
+        if not ok then panel.warn('Color wheels: '..tostring(reason)) end
+        for _,id in ipairs(order) do
+            local read,result=pcall(function() return panel.parseFixtureType(exportXml('FixtureType '..id,'the-picker-plugin-fixture-type.xml')) end)
+            if read then types[id].mixes,types[id].wheels=result.mixes,result.wheels
+            else panel.warn('Color wheels: '..tostring(result)) end
+        end
+        return {types=types,order=order,groups=groups}
+    end
+
+    function panel.groupWheelsJson()
+        local found=panel.readGroupWheels()
+        local types,groups={},{}
+        for _,id in ipairs(found.order) do
+            local entry=found.types[id]
+            local wheels={}
+            for _,wheel in ipairs(entry.wheels or {}) do
+                local slots={}
+                for _,slot in ipairs(wheel.slots) do
+                    slots[#slots+1]='{"name":'..panel.jsonString(slot.name)..',"value":'..slot.value
+                        ..(slot.rgb and ',"rgb":['..table.concat(slot.rgb,',')..']' or '')..'}'
+                end
+                wheels[#wheels+1]='{"attribute":'..panel.jsonString(wheel.attribute)..',"slots":['..table.concat(slots,',')..']}'
+            end
+            -- "known" is false when the type could not be read, so the page never treats it as having no wheel.
+            types[#types+1]='{"id":'..id..',"name":'..panel.jsonString(entry.name)..',"known":'..tostring(entry.wheels~=nil)
+                ..',"mixes":'..tostring(entry.mixes==true)..',"wheels":['..table.concat(wheels,',')..']}'
+        end
+        for _,entry in ipairs(found.groups) do groups[#groups+1]='{"group":'..entry.group..',"types":['..table.concat(entry.types,',')..']}' end
+        return '{"types":['..table.concat(types,',')..'],"groups":['..table.concat(groups,',')..']}'
+    end
+end}
+end)
 registerModule("json", function()
 -- Small strict JSON codec. Configuration is data and is never executed as Lua.
 return {order=1,install=function(panel)
@@ -4535,6 +4694,100 @@ function registerStep(step) {
     steps.sort((a, b) => a.order - b.order);
 }
 
+// Suggests wheel percentages from the color wheel of the fixtures in a group. Suggestions stay editable.
+const wheelMatch = (() => {
+    const maxDistance = 30;
+    // Names a wheel slot may use for each default column, best first. The column's own name always comes first.
+    const synonyms = {
+        white: ['open', 'open white', 'no color'],
+        orange: ['amber', 'dark orange'],
+        yellow: ['light yellow'],
+        green: ['dark green', 'deep green'],
+        'sea green': ['turquoise', 'aquamarine', 'light green'],
+        cyan: ['light blue', 'aqua', 'turquoise'],
+        lavender: ['light blue', 'sky blue'],
+        blue: ['dark blue', 'deep blue'],
+        violet: ['purple', 'uv', 'congo blue', 'indigo'],
+        pink: ['light pink', 'rose'],
+    };
+
+    // Temperature filters look like pale yellow or blue; only a column with the same name may use them.
+    const isCorrection = name => /\bct[obp]?\b|\d{4} ?k\b/i.test(name);
+
+    const normalize = name => name.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+    function lab([red, green, blue]) {
+        const [r, g, b] = [red, green, blue].map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+        const [x, y, z] = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089]
+            .map(value => value > 0.008856 ? Math.cbrt(value) : 7.787 * value + 16 / 116);
+        return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+    }
+
+    const distance = (color, slot) => Math.hypot(...lab(color.rgb.map(value => value / 100)).map((value, index) => value - lab(slot.rgb.map(part => part / 255))[index]));
+
+    // One slot per column: exact names, then the closest color, then other names for the same color.
+    function match(colors, slots) {
+        const values = colors.map(() => -1), used = new Set();
+        const take = (column, slot) => { values[column] = slot.value; used.add(slot); };
+        const free = () => slots.filter(slot => !used.has(slot));
+        const byName = (column, names) => {
+            const slot = names.map(name => free().find(item => normalize(item.name) === name)).find(Boolean);
+            if (slot) take(column, slot);
+        };
+        colors.forEach((color, column) => byName(column, [normalize(color.name)]));
+        const white = colors.findIndex(color => normalize(color.name) === 'white');
+        if (white >= 0 && values[white] < 0) byName(white, synonyms.white);
+        const pairs = colors.flatMap((color, column) => values[column] >= 0 ? [] : free().filter(slot => slot.rgb && !isCorrection(slot.name))
+            .map(slot => ({column, slot, distance: distance(color, slot)}))).filter(pair => pair.distance <= maxDistance);
+        for (const {column, slot} of pairs.sort((a, b) => a.distance - b.distance)) {
+            if (values[column] < 0 && !used.has(slot)) take(column, slot);
+        }
+        colors.forEach((color, column) => { if (values[column] < 0) byName(column, synonyms[normalize(color.name)] || []); });
+        return values;
+    }
+
+    // What is known about a group's fixtures: usable wheels, or the reason there is none.
+    function inspect(id) {
+        const ids = session.wheels?.groups.find(item => item.group === id)?.types || [];
+        const types = ids.map(type => session.wheels.types.find(item => item.id === type)).filter(Boolean);
+        const none = reason => ({wheels: [], mixes: false, reason});
+        if (!types.length || types.some(type => !type.known)) return none('The fixture types of this group could not be read.');
+        if (types.every(type => !type.wheels.length)) return none('The fixtures in this group have no color wheel.');
+        // One percentage per color drives the whole row, so every fixture type must share the same wheel.
+        const layout = type => JSON.stringify(type.wheels.map(wheel => [wheel.attribute, wheel.slots.map(slot => [normalize(slot.name), slot.value])]));
+        if (types.some(type => layout(type) !== layout(types[0]))) return none('This group mixes fixture types with different color wheels. Use Color presets for it.');
+        return {wheels: types[0].wheels, mixes: types.some(type => type.mixes), fixture: types[0].name, reason: null};
+    }
+
+    // The wheel that covers most columns, or null when no slot could be recognized.
+    function suggest(id) {
+        const options = inspect(id).wheels.map(wheel => ({attribute: wheel.attribute, values: match(state.colors, wheel.slots)}))
+            .map(option => ({...option, count: option.values.filter(value => value >= 0).length}));
+        const best = options.sort((a, b) => b.count - a.count)[0];
+        return best?.count ? best : null;
+    }
+
+    function fill(row, suggestion) {
+        setSource(row, 'wheel');
+        row.wheelAttribute = suggestion.attribute;
+        row.wheelValues = suggestion.values;
+    }
+
+    // New rows only. Fixtures that also mix colors keep RGB, which reaches every column; RGB does nothing
+    // on a wheel-only fixture, so those become wheel rows even when no slot was recognized.
+    function applyDefault(row) {
+        const {wheels, mixes} = inspect(row.group);
+        if (!wheels.length || mixes) return;
+        fill(row, suggest(row.group) || {attribute: wheels[0].attribute, values: state.colors.map(() => -1)});
+    }
+
+    function slots(row) {
+        return inspect(row.group).wheels.find(wheel => wheel.attribute === row.wheelAttribute)?.slots || [];
+    }
+
+    return {match, inspect, suggest, fill, applyDefault, slots};
+})();
+
 const executorMessage = 'Use fader executors 1-90 or buttons 101-190 on one page without crossing ranges, for example 100.1 or 100.101.';
 
 // Shared with the Groups step: the executor range depends on how many groups are selected.
@@ -4901,6 +5154,38 @@ function deletionSummary() {
         }, options);
     }
 
+    // Slots read from the fixture, so a color the match missed can be picked by name.
+    function slotSelect(config, column) {
+        const slots = wheelMatch.slots(config);
+        if (!slots.length) return null;
+        const value = config.wheelValues[column];
+        const current = slots.findIndex(slot => slot.value === value);
+        return h('label', {class: 'field'}, 'Wheel slot', h('select', {
+            'aria-label': `${state.colors[column].name} wheel slot for ${config.name}`,
+            value: value < 0 ? 'off' : current < 0 ? 'custom' : String(current),
+            onchange: event => {
+                if (event.target.value === 'custom') return;
+                config.wheelValues[column] = event.target.value === 'off' ? -1 : slots[Number(event.target.value)].value;
+                changed({structure: true});
+            },
+        }, h('option', {value: 'off'}, 'Off — no button'), value >= 0 && current < 0 && h('option', {value: 'custom'}, `Custom \xb7 ${value}%`),
+        slots.map((slot, index) => h('option', {value: String(index)}, `${slot.name} \xb7 ${slot.value}%`))));
+    }
+
+    // Fills the row from the fixture's own wheel; disabled with the reason when that is not possible.
+    function detectButton(config) {
+        const {reason} = wheelMatch.inspect(config.group);
+        const suggestion = wheelMatch.suggest(config.group);
+        return h('button', {type: 'button', class: 'secondary', disabled: !suggestion,
+            'data-tip': reason || (suggestion ? 'Reads the color wheel of this group\u2019s fixtures and replaces every value in this row. Colors without a match are left Off.'
+                : 'The wheel slots have no color names or colors. Choose Wheel value and pick a slot for each color.'), 'data-tip-side': 'left',
+            onclick: () => {
+                wheelMatch.fill(config, suggestion);
+                changed({structure: true});
+                status(`${suggestion.count} of ${state.colors.length} colors filled from ${suggestion.attribute}. Check them before saving.`);
+            }}, 'Detect from fixture');
+    }
+
     function wheelInput(config, column) {
         return h('label', {class: 'field'}, `${config.wheelAttribute} (%)`,
             h('input', {
@@ -4928,7 +5213,7 @@ function deletionSummary() {
                 h('span', {class: 'inspector-where'}, config ? `${config.name} \xb7 Column ${column + 1}` : `Column ${column + 1}`)),
             !config ? h('p', {class: 'note'}, 'Select a group first.')
                 : config.source === 'preset' ? h('div', {class: 'field'}, h('span', {class: 'caption'}, 'Assigned preset'), presetSelect(config, column))
-                    : config.source === 'wheel' ? wheelInput(config, column)
+                    : config.source === 'wheel' ? h('div', null, slotSelect(config, column), wheelInput(config, column))
                         : h('p', {class: 'note'}, 'Automatic RGB \u2013 nothing to assign.'),
             h('div', {class: 'inspector-actions'},
                 h('button', {type: 'button', onclick: () => columns.edit(color)}, 'Edit color'),
@@ -4989,6 +5274,7 @@ function deletionSummary() {
                     value: config.timing,
                     onchange: event => { config.timing = event.target.value; changed({structure: true}); },
                 }, option('buttons', 'Follow fade buttons'), option('instant', 'Always instant'))),
+                detectButton(config),
                 h('button', {type: 'button', class: 'secondary', disabled: !rowCopy.canCopy(config), onclick: rowCopy.copy,
                     'data-tip': 'Copies this group\u2019s color source and all its assignments (including Off, and the wheel attribute) to every selected group.', 'data-tip-side': 'left'},
                 'Apply to all groups')),
@@ -5341,6 +5627,7 @@ function settings(id) {
     if (!state.rows.has(id)) {
         state.rows.set(id, {group: id, name: groupName(id), source: 'rgb', refresh: 0,
             presets: state.colors.map(() => 0)});
+        wheelMatch.applyDefault(state.rows.get(id));
     }
     const row = state.rows.get(id);
     row.wheelAttribute ||= 'Color1';
@@ -5750,6 +6037,7 @@ sessionWatch.initialize();
                 ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
                 ..',"deletableLayouts":'..panel.deletableLayoutsJson()
                 ..',"colors":'..panel.colorsJson()..',"definitions":'..panel.definitionsJson()..',"selected":'..numbers(panel.groups)
+                ..',"wheels":'..panel.groupWheelsJson()
                 ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
                 ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
                 ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'

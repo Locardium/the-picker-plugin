@@ -32,6 +32,38 @@
         }, options);
     }
 
+    // Slots read from the fixture, so a color the match missed can be picked by name.
+    function slotSelect(config, column) {
+        const slots = wheelMatch.slots(config);
+        if (!slots.length) return null;
+        const value = config.wheelValues[column];
+        const current = slots.findIndex(slot => slot.value === value);
+        return h('label', {class: 'field'}, 'Wheel slot', h('select', {
+            'aria-label': `${state.colors[column].name} wheel slot for ${config.name}`,
+            value: value < 0 ? 'off' : current < 0 ? 'custom' : String(current),
+            onchange: event => {
+                if (event.target.value === 'custom') return;
+                config.wheelValues[column] = event.target.value === 'off' ? -1 : slots[Number(event.target.value)].value;
+                changed({structure: true});
+            },
+        }, h('option', {value: 'off'}, 'Off — no button'), value >= 0 && current < 0 && h('option', {value: 'custom'}, `Custom \xb7 ${value}%`),
+        slots.map((slot, index) => h('option', {value: String(index)}, `${slot.name} \xb7 ${slot.value}%`))));
+    }
+
+    // Fills the row from the fixture's own wheel; disabled with the reason when that is not possible.
+    function detectButton(config) {
+        const {reason} = wheelMatch.inspect(config.group);
+        const suggestion = wheelMatch.suggest(config.group);
+        return h('button', {type: 'button', class: 'secondary', disabled: !suggestion,
+            'data-tip': reason || (suggestion ? 'Reads the color wheel of this group\u2019s fixtures and replaces every value in this row. Colors without a match are left Off.'
+                : 'The wheel slots have no color names or colors. Choose Wheel value and pick a slot for each color.'), 'data-tip-side': 'left',
+            onclick: () => {
+                wheelMatch.fill(config, suggestion);
+                changed({structure: true});
+                status(`${suggestion.count} of ${state.colors.length} colors filled from ${suggestion.attribute}. Check them before saving.`);
+            }}, 'Detect from fixture');
+    }
+
     function wheelInput(config, column) {
         return h('label', {class: 'field'}, `${config.wheelAttribute} (%)`,
             h('input', {
@@ -59,7 +91,7 @@
                 h('span', {class: 'inspector-where'}, config ? `${config.name} \xb7 Column ${column + 1}` : `Column ${column + 1}`)),
             !config ? h('p', {class: 'note'}, 'Select a group first.')
                 : config.source === 'preset' ? h('div', {class: 'field'}, h('span', {class: 'caption'}, 'Assigned preset'), presetSelect(config, column))
-                    : config.source === 'wheel' ? wheelInput(config, column)
+                    : config.source === 'wheel' ? h('div', null, slotSelect(config, column), wheelInput(config, column))
                         : h('p', {class: 'note'}, 'Automatic RGB \u2013 nothing to assign.'),
             h('div', {class: 'inspector-actions'},
                 h('button', {type: 'button', onclick: () => columns.edit(color)}, 'Edit color'),
@@ -120,6 +152,7 @@
                     value: config.timing,
                     onchange: event => { config.timing = event.target.value; changed({structure: true}); },
                 }, option('buttons', 'Follow fade buttons'), option('instant', 'Always instant'))),
+                detectButton(config),
                 h('button', {type: 'button', class: 'secondary', disabled: !rowCopy.canCopy(config), onclick: rowCopy.copy,
                     'data-tip': 'Copies this group\u2019s color source and all its assignments (including Off, and the wheel attribute) to every selected group.', 'data-tip-side': 'left'},
                 'Apply to all groups')),

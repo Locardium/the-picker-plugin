@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 - **Check & fix**: compares every object of a picker with what the plugin created and lists what changed (edited cues, moved buttons, edited macros, missing objects). For each one you choose to accept the change, recreate it or keep it apart from the picker. Edit, Repair and Delete offer the same review when they find differences.
+- **Color wheel detection**: the wizard reads the fixture types of each group and suggests the wheel percentage of every color, by slot name and color. New rows of wheel-only fixtures start filled in; *Detect from fixture* does it for any other row, and a *Wheel slot* list picks a slot by name. Every value stays editable.
 - **Color change time** per group: *Follow fade buttons* or *Always instant*, for fixtures with a color wheel. Rows using a wheel value start as instant; existing pickers keep following the buttons until changed in Edit.
 - Layout option for what the fade buttons control: **Only colors** (the picker's Goto fade, as before) or **Whole show** (the Exec Time master, `SpecialMaster 2.3`, which times every executor). Pickers built before this option keep Only colors.
 - **Log file**: every session, error and decision is written to `importexport/the-picker-plugin.log` on the PC that runs the plugin.

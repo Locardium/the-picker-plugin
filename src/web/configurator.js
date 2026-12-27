@@ -127,6 +127,7 @@ function settings(id) {
     if (!state.rows.has(id)) {
         state.rows.set(id, {group: id, name: groupName(id), source: 'rgb', refresh: 0,
             presets: state.colors.map(() => 0)});
+        wheelMatch.applyDefault(state.rows.get(id));
     }
     const row = state.rows.get(id);
     row.wheelAttribute ||= 'Color1';

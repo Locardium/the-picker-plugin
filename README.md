@@ -15,7 +15,7 @@ Everything is local. The wizard is a single HTML file the plugin writes next to 
 - **Repair** an existing picker's links and layout while keeping its cues.
 - **Check & fix** a picker: see which of its objects were changed by hand and accept, recreate or keep each one apart.
 - **Delete** a picker. Only objects the plugin created, and can verify unchanged, are removed.
-- Three color sources per row: automatic **RGB**, **Color presets** from the show (wheels and mixed fixtures), or a **wheel value** percentage.
+- Three color sources per row: automatic **RGB**, **Color presets** from the show (wheels and mixed fixtures), or a **wheel value** percentage, filled in from the fixture's own color wheel when its profile names the slots.
 - Fade-time buttons (up to 12 times, 0-60 s) that time **only the colors** (the picker's own Goto fade) or the **whole show** (the Exec Time master), and adjustable button spacing. Any group can be set to **always change instantly**, for color wheels.
 - Live preview of the final layout, drag-and-drop ordering, per-color editor, and a draft saved in the browser.
 - Native grandMA2 progress bar while it builds.

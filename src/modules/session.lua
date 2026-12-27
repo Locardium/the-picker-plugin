@@ -151,6 +151,7 @@ return {order=30,install=function(panel)
                 ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
                 ..',"deletableLayouts":'..panel.deletableLayoutsJson()
                 ..',"colors":'..panel.colorsJson()..',"definitions":'..panel.definitionsJson()..',"selected":'..numbers(panel.groups)
+                ..',"wheels":'..panel.groupWheelsJson()
                 ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
                 ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
                 ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'

@@ -610,5 +610,143 @@
   },
   "executor": "100.101",
   "fade": 0,
-  "repairId": 0
+  "repairId": 0,
+  "wheels": {
+    "types": [
+      {
+        "id": 1,
+        "name": "RGB PAR",
+        "known": true,
+        "mixes": true,
+        "wheels": []
+      },
+      {
+        "id": 2,
+        "name": "BEAM 250W 19CH",
+        "known": true,
+        "mixes": false,
+        "wheels": [
+          {
+            "attribute": "Color1",
+            "slots": [
+              {
+                "name": "open",
+                "value": 0
+              },
+              {
+                "name": "red",
+                "value": 5.686,
+                "rgb": [
+                  255,
+                  0,
+                  0
+                ]
+              },
+              {
+                "name": "yellow",
+                "value": 9.608,
+                "rgb": [
+                  255,
+                  255,
+                  0
+                ]
+              },
+              {
+                "name": "light blue",
+                "value": 13.529,
+                "rgb": [
+                  80,
+                  170,
+                  255
+                ]
+              },
+              {
+                "name": "green",
+                "value": 17.451,
+                "rgb": [
+                  0,
+                  160,
+                  60
+                ]
+              },
+              {
+                "name": "orange",
+                "value": 21.373,
+                "rgb": [
+                  255,
+                  127,
+                  0
+                ]
+              },
+              {
+                "name": "magenta",
+                "value": 25.294,
+                "rgb": [
+                  255,
+                  0,
+                  255
+                ]
+              },
+              {
+                "name": "CTO",
+                "value": 29.216,
+                "rgb": [
+                  255,
+                  214,
+                  170
+                ]
+              },
+              {
+                "name": "dark blue",
+                "value": 41.0,
+                "rgb": [
+                  0,
+                  0,
+                  200
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "groups": [
+      {
+        "group": 1,
+        "types": [
+          2
+        ]
+      },
+      {
+        "group": 2,
+        "types": [
+          1
+        ]
+      },
+      {
+        "group": 3,
+        "types": [
+          1
+        ]
+      },
+      {
+        "group": 4,
+        "types": [
+          1
+        ]
+      },
+      {
+        "group": 5,
+        "types": [
+          2
+        ]
+      },
+      {
+        "group": 6,
+        "types": [
+          1
+        ]
+      }
+    ]
+  }
 }
