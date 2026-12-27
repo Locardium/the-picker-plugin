@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Log file**: every session, error and decision is written to `importexport/the-picker-plugin.log` on the PC that runs the plugin.
 
 ### Changed
+- Layout buttons light up from the picker's macros instead of from the cues, which avoids most `MULTIUSER ACCESS CONFLICT` errors when a second station uses the picker. Run Repair once on existing pickers. Calling a picker cue directly from its executor changes the color but no longer updates the layout button.
 - Objects that do not match no longer block Delete or group removal for good: the plugin lists them (up to 8) and offers to review them. Cancelling the review of a Delete still deletes nothing.
 
 ### Fixed

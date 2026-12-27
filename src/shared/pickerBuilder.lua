@@ -6,6 +6,17 @@ local function colorEnabled(settings,column)
     return settings.presets[column]>0
 end
 
+-- Joins commands into as few macro lines as possible. The longest line seen in MA2's own macros has 733 characters.
+local function macroLines(commands)
+    local lines={}
+    for _,command in ipairs(commands) do
+        local last=lines[#lines]
+        if last and #last+2+#command<=700 then lines[#lines]=last..'; '..command
+        else lines[#lines+1]=command end
+    end
+    return lines
+end
+
 local function buildPicker(config)
     local spacing=config.spacing or {}
     local spacingX,spacingY=1+(spacing.columnGap or 0.15),1+(spacing.rowGap or 0.45)
@@ -17,6 +28,14 @@ local function buildPicker(config)
     local groupImages = allImages + count
     local groupMacros = config.macro + count
     local groupNames = {}
+    -- Turns off a row of indicators and, with a column, lights that one. Only macros run this: cue commands
+    -- run at the same time as the macro and each other, and from a remote station MA2 then rejects some copies
+    -- with "MULTIUSER ACCESS CONFLICT".
+    local function indicatorCommands(firstImage,column)
+        local commands={'Copy Image '..config.image..' Thru '..(config.image+count-1)..' At Image '..firstImage..' /m /nc'}
+        if column then commands[2]='Copy Image '..(config.image+count+column-1)..' At Image '..(firstImage+column-1)..' /m /nc' end
+        return commands
+    end
     local function enabled(row,column)
         if not config.edit and config.originalEnabled then return config.originalEnabled[config.groups[row]][column] end
         if config.allowExisting and not config.edit then return true end
@@ -118,17 +137,13 @@ local function buildPicker(config)
             end
             if active and (record or timingChanged) then gma.cmd('Assign ' .. cueTarget .. ' /fade=' .. rowFade) end
             local imageId = rowImage + column - 1
-            local reset = 'Copy Image ' .. config.image .. ' Thru ' .. (config.image + count - 1)
-                .. ' At Image ' .. rowImage .. ' /m /nc'
-            local activate = 'Copy Image ' .. (config.image + count + column - 1) .. ' At Image ' .. imageId .. ' /m /nc'
-            -- Individual buttons clear ALL directly. Cue feedback only updates its
-            -- own row, so late feedback cannot erase an ALL selection.
-            local clearAllIndicator = 'Copy Image ' .. config.image .. ' Thru ' .. (config.image + count - 1)
-                .. ' At Image ' .. allImages .. ' /m /nc'
-            if active then gma.cmd('Assign ' .. cueTarget .. ' /cmd=' .. quote(reset .. '; ' .. activate)) end
             gma.cmd('Copy Image ' .. (config.image + column - 1) .. ' At Image ' .. imageId .. (handle('Image '..imageId) and ' /m' or '') .. ' /nc')
             local macroId = groupMacros + (row - 1) * count + column - 1
-            createMacro(macroId, groupName .. ' ' .. color.name .. (active and '' or ' Disabled'), active and {'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row) .. '; ' .. clearAllIndicator} or {}, color.rgb)
+            -- The Goto goes first: if another station rejects a copy, the color has already changed.
+            local commands = {'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row)}
+            for _, command in ipairs(indicatorCommands(rowImage, column)) do commands[#commands + 1] = command end
+            commands[#commands + 1] = indicatorCommands(allImages)[1]
+            createMacro(macroId, groupName .. ' ' .. color.name .. (active and '' or ' Disabled'), active and macroLines(commands) or {}, color.rgb)
             storeMetadata(macroId,metadata(row,column))
             if active then objects[#objects + 1] = layoutButton(macroId, imageId, color.name, (column - 1) * spacingX, (row - 1) * spacingY) end
         end
@@ -138,6 +153,9 @@ local function buildPicker(config)
         end
         gma.cmd('Label Executor ' .. executor .. ' ' .. quote('Color ' .. groupName))
         if not handle('Executor ' .. executor) then error('Could not assign executor ' .. executor) end
+        -- Pickers from earlier versions copied their images from the cues. MA2 ignores an empty /cmd, so the
+        -- executor is told not to run its cue commands.
+        if not freshRow then gma.cmd('Assign Executor ' .. executor .. ' /cmddisable=on') end
         -- The Exec Time master would still slow an instant row down, so its executor ignores it.
         if isInstant(row) then gma.cmd('Assign Executor ' .. executor .. ' /ignoreexectime=on')
         elseif timingChanged then gma.cmd('Assign Executor ' .. executor .. ' /ignoreexectime=off') end
@@ -145,25 +163,23 @@ local function buildPicker(config)
     end
 
     for column, color in ipairs(palette) do
-        local commands = {}
+        local commands, indicators = {}, {}
         for row = 1, #config.groups do
             if enabled(row,column) then
                 local cue=config.cues and config.cues[row][column] or column
                 local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
                 commands[#commands + 1] = 'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row)
+                for _, command in ipairs(indicatorCommands(groupImages + (row - 1) * count, column)) do indicators[#indicators + 1] = command end
             end
         end
         local active=#commands>0
-        local reset = 'Copy Image ' .. config.image .. ' Thru ' .. (config.image + count - 1)
-            .. ' At Image ' .. allImages .. ' /m /nc'
         if active then
-            commands[#commands + 1] = reset
-            commands[#commands + 1] = 'Copy Image ' .. (config.image + count + column - 1)
-                .. ' At Image ' .. (allImages + column - 1) .. ' /m /nc'
+            for _, command in ipairs(indicatorCommands(allImages, column)) do indicators[#indicators + 1] = command end
+            for _, command in ipairs(indicators) do commands[#commands + 1] = command end
         end
         local macroId = config.macro + column - 1
-        -- One macro line avoids per-line waits and nested macro scheduling in ALL.
-        createMacro(macroId, 'ALL ' .. color.name .. (active and '' or ' Disabled'), active and {table.concat(commands, '; ')} or {}, color.rgb)
+        -- Every Goto comes before the copies, so all rows change color together.
+        createMacro(macroId, 'ALL ' .. color.name .. (active and '' or ' Disabled'), active and macroLines(commands) or {}, color.rgb)
         storeMetadata(macroId,metadata(nil,column))
         gma.cmd('Copy Image ' .. (config.image + column - 1) .. ' At Image ' .. (allImages + column - 1) .. (handle('Image '..(allImages+column-1)) and ' /m' or '') .. ' /nc')
         if active then objects[#objects + 1] = layoutButton(macroId, allImages + column - 1, color.name, (column - 1) * spacingX, (#config.groups - 1) * spacingY + allRowGap) end

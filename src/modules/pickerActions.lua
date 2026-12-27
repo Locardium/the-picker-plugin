@@ -204,6 +204,21 @@ return {order=25, install=function(panel)
         return ' Could not confirm Ignore Exec Time on executor '..table.concat(failed,', ')..': enable it by hand so these rows stay instant while Exec Time is on.'
     end
 
+    -- Cue commands left from an older picker would still compete with the macros for the images.
+    local function cueCommandWarning(config)
+        local copiesImages,failed={},{}
+        for _,record in ipairs(config.ownership.records) do
+            if record.address:match('^Sequence ') and record.snapshot:find('Copy Image',1,true) then copiesImages[record.address]=true end
+        end
+        for _,record in ipairs(config.ownership.records) do
+            local executor=record.address:match('^Executor (.+)$')
+            if executor and not record.snapshot:find('cmd_disable="true"',1,true)
+                and copiesImages[panel.sequenceOfOwnedExecutor(config.ownership,executor) or ''] then failed[#failed+1]=executor end
+        end
+        if #failed==0 then return '' end
+        return ' Could not confirm Cmd Disable on executor '..table.concat(failed,', ')..': enable it by hand to avoid image conflicts between stations.'
+    end
+
     function panel.run(repair)
         local config = panel.prepare(repair)
         local mode = repair=='edit' and 'edit' or 'repair'
@@ -267,6 +282,7 @@ return {order=25, install=function(panel)
             if not recorded then panel.warn('Ownership: '..tostring(result)) end
             if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.'
             elseif config.ownership.missingInShow then ownershipWarning=' Its data could not be kept in the show, so it can only be deleted from this computer.' end
+            if recorded and result then ownershipWarning=ownershipWarning..cueCommandWarning(config) end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
         panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning..timingWarning
