@@ -63,7 +63,7 @@ return {order=30,install=function(panel)
         assert(packet.mode=='create' or packet.mode=='repair' or packet.mode=='edit','Invalid picker mode.')
         panel.resetPalette()
         if packet.version==3 then panel.useColors(packet.colors) end
-        if packet.fadeTimes~=nil or packet.spacing~=nil then panel.validateLayoutOptions(packet) end
+        if packet.fadeTimes~=nil or packet.spacing~=nil or packet.fadeScope~=nil then panel.validateLayoutOptions(packet) end
         assert(packet.revision==nil or type(packet.revision)=='number' and packet.revision%1==0 and packet.revision>=0 and packet.revision<=20,'Invalid configuration revision.')
         validateIds(packet.groups,nil,'Group')
         if packet.version>=2 then panel.validateRows(packet.rows,packet.groups,packet.mode~='repair')
@@ -236,7 +236,7 @@ return {order=30,install=function(panel)
         panel.presets=packet.presets or panel.presets
         panel.rows=packet.version>=2 and packet.rows or nil
         panel.fade,panel.repairId=packet.fade,packet.repairId
-        panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing} or nil
+        panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing,fadeScope=packet.fadeScope} or nil
         local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
         if ready then return true end
         return nil,'The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'

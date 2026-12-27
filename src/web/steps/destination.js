@@ -66,7 +66,7 @@ function deletionSummary() {
         const previous = state.mode;
         state.mode = mode;
         // Leaving a loaded picker for Create must not carry its saved fade into the new one.
-        if (mode === 'create' && (previous === 'edit' || previous === 'repair')) layoutSettings.load({fade: 0, fadeTimes: state.fadeTimes, spacing: state.spacing});
+        if (mode === 'create' && (previous === 'edit' || previous === 'repair')) layoutSettings.load({fade: 0, fadeTimes: state.fadeTimes, spacing: state.spacing, fadeScope: state.fadeScope});
         if (mode === 'edit' && !hasDefinition(state.layoutId)) state.layoutId = session.layouts.find(layout => hasDefinition(layout.id)).id;
         if (mode === 'create') changed({structure: true});
         else if (deletion.active()) {

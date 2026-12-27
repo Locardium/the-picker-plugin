@@ -16,7 +16,7 @@ Everything is local. The wizard is a single HTML file the plugin writes next to 
 - **Check & fix** a picker: see which of its objects were changed by hand and accept, recreate or keep each one apart.
 - **Delete** a picker. Only objects the plugin created, and can verify unchanged, are removed.
 - Three color sources per row: automatic **RGB**, **Color presets** from the show (wheels and mixed fixtures), or a **wheel value** percentage.
-- Fade-time buttons (up to 12 times, 0-60 s) and adjustable button spacing.
+- Fade-time buttons (up to 12 times, 0-60 s) that time **only the colors** (the picker's own Goto fade) or the **whole show** (the Exec Time master), and adjustable button spacing. Any group can be set to **always change instantly**, for color wheels.
 - Live preview of the final layout, drag-and-drop ordering, per-color editor, and a draft saved in the browser.
 - Native grandMA2 progress bar while it builds.
 
@@ -46,7 +46,7 @@ Copying new files does not reload a plugin: import the XML again after updating.
    ![Groups](docs/screenshots/02-groups.png)
 
 4. **Colors.** For each group choose the color source, then select a card to assign a preset or wheel value, edit the color, or apply the group's setup to every group.
-5. **Layout.** Choose the fade buttons and the spacing.
+5. **Layout.** Choose what the fade buttons control, the fade times and the spacing. *Only colors* changes the fade of the picker's color changes and nothing else. *Whole show* sets the Exec Time master (`SpecialMaster 2.3`), so every executor (positions, sequences, colors) uses that time.
 
    ![Layout](docs/screenshots/04-layout.png)
 

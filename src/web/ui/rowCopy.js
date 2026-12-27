@@ -18,7 +18,7 @@ const rowCopy = (() => {
         for (const id of state.groups) {
             if (id === state.editGroup) continue;
             const target = settings(id);
-            target.source = source.source;
+            setSource(target, source.source);
             if (source.source === 'preset') target.presets = [...source.presets];
             else {
                 target.wheelAttribute = source.wheelAttribute;

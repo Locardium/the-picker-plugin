@@ -5,8 +5,9 @@ return {order=20,install=function(panel)
         local aliases={}
         for index,row in ipairs(rows) do
             assert(type(row)=='table' and row.group==groups[index],'Row/group order does not match.')
-            for key in pairs(row) do assert(key=='group' or key=='name' or key=='source' or key=='presets' or key=='refresh' or key=='wheelAttribute' or key=='wheelValues','Unexpected row field.') end
+            for key in pairs(row) do assert(key=='group' or key=='name' or key=='source' or key=='presets' or key=='refresh' or key=='wheelAttribute' or key=='wheelValues' or key=='timing','Unexpected row field.') end
             assert(row.refresh==nil or row.refresh==0 or row.refresh==1,'Invalid row refresh flag.')
+            assert(row.timing==nil or row.timing=='buttons' or row.timing=='instant','Invalid row timing.')
             assert(type(row.name)=='string' and #row.name>=1 and #row.name<=64 and row.name:find('%S')
                 and not row.name:find('[%z\1-\31";{}%[%]]'),'Use a short row name without quotes, brackets or semicolons.')
             assert(not aliases[row.name:lower()],'Use a different display name for each row.')
@@ -67,6 +68,8 @@ return {order=20,install=function(panel)
                 for token in tostring(values or ''):gmatch('%d+') do presets[#presets+1]=tonumber(token) end
                 if #presets==#palette then
                     local row={group=id,name=name,source=source,presets=presets}
+                    local timing=gma.user.getvar(prefix..'TIMING')
+                    if timing=='buttons' or timing=='instant' then row.timing=timing end
                     if source=='wheel' then
                         row.wheelAttribute=gma.user.getvar(prefix..'WHEEL_ATTRIBUTE')
                         row.wheelValues={}
@@ -85,6 +88,7 @@ return {order=20,install=function(panel)
         for _,row in ipairs(rows or {}) do
             result[#result+1]='{"group":'..row.group..',"name":'..panel.jsonString(row.name)
                 ..',"source":'..panel.jsonString(row.source)..',"presets":['..table.concat(row.presets,',')..']'
+                ..(row.timing and ',"timing":'..panel.jsonString(row.timing) or '')
                 ..(row.source=='wheel' and ',"wheelAttribute":'..panel.jsonString(row.wheelAttribute)..',"wheelValues":['..table.concat(row.wheelValues,',')..']' or '')..'}'
         end
         return '['..table.concat(result,',')..']'
@@ -96,6 +100,7 @@ return {order=20,install=function(panel)
             gma.user.setvar(prefix..'NAME',row.name)
             gma.user.setvar(prefix..'SOURCE',row.source)
             gma.user.setvar(prefix..'PRESETS',table.concat(row.presets,','))
+            gma.user.setvar(prefix..'TIMING',row.timing or 'buttons')
             if row.source=='wheel' then
                 gma.user.setvar(prefix..'WHEEL_ATTRIBUTE',row.wheelAttribute)
                 gma.user.setvar(prefix..'WHEEL_VALUES',table.concat(row.wheelValues,','))

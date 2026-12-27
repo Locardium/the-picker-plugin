@@ -27,6 +27,7 @@ const state = {
     deleteId: initialDeleteId(),
     fade: '0',
     fadeTimes: [],
+    fadeScope: 'colors',
     spacing: {},
     pendingFade: '',
     busy: false,
@@ -130,7 +131,19 @@ function settings(id) {
     const row = state.rows.get(id);
     row.wheelAttribute ||= 'Color1';
     row.wheelValues ||= state.colors.map(() => -1);
+    row.timing ||= defaultTiming(row.source);
     return row;
+}
+
+// A color wheel that fades slowly crosses every color in between, so wheel rows start as instant.
+function defaultTiming(source) {
+    return source === 'wheel' ? 'instant' : 'buttons';
+}
+
+// Only switching to or from the wheel resets the timing; other source changes keep the user's choice.
+function setSource(row, source) {
+    if ((row.source === 'wheel') !== (source === 'wheel')) row.timing = defaultTiming(source);
+    row.source = source;
 }
 
 function enabled(id, column) {
@@ -292,7 +305,7 @@ function packet() {
     }
     const rows = state.groups.map(id => {
         const row = settings(id);
-        const result = {group: id, name: row.name.trim(), source: row.source, refresh: row.refresh || 0, presets: [...row.presets]};
+        const result = {group: id, name: row.name.trim(), source: row.source, refresh: row.refresh || 0, presets: [...row.presets], timing: row.timing};
         if (row.source === 'wheel') {
             result.wheelAttribute = row.wheelAttribute;
             result.wheelValues = [...row.wheelValues];

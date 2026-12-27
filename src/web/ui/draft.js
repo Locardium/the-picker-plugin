@@ -13,7 +13,7 @@ const draft = (() => {
 
     function snapshot() {
         const rows = [...state.rows.values()].map(row => ({
-            group: row.group, name: row.name, source: row.source, refresh: row.refresh || 0,
+            group: row.group, name: row.name, source: row.source, refresh: row.refresh || 0, timing: row.timing,
             presets: [...row.presets], wheelAttribute: row.wheelAttribute || 'Color1',
             wheelValues: row.wheelValues ? [...row.wheelValues] : state.colors.map(() => -1),
         }));
@@ -78,6 +78,7 @@ const draft = (() => {
                 || row.presets.length !== data.colors.length
                 || !row.presets.every(id => Number.isInteger(id) && id >= 0 && id <= 9999)
                 || !['Color1', 'Color2', 'Color3'].includes(row.wheelAttribute)
+                || row.timing !== undefined && !['buttons', 'instant'].includes(row.timing)
                 || !Array.isArray(row.wheelValues) || row.wheelValues.length !== data.colors.length
                 || !row.wheelValues.every(Number.isFinite)) throw Error('Invalid draft rows.');
             ids.add(row.group);
@@ -96,7 +97,7 @@ const draft = (() => {
         const removedGroups = data.groups.some(id => !available.has(id));
         state.groups = data.groups.filter(id => available.has(id));
         state.rows = new Map(data.rows.filter(row => available.has(row.group)).map(row => [row.group, {
-            group: row.group, name: row.name, source: row.source, refresh: row.refresh === 1 ? 1 : 0,
+            group: row.group, name: row.name, source: row.source, refresh: row.refresh === 1 ? 1 : 0, timing: row.timing,
             presets: [...row.presets], wheelAttribute: row.wheelAttribute, wheelValues: [...row.wheelValues],
         }]));
         state.colors = data.colors.map(color => ({key: color.key, name: color.name, rgb: [...color.rgb]}));

@@ -15,12 +15,13 @@ return {order=21,install=function(panel)
             assert(type(value)=='number' and value>=0 and value<=10,'Layout gaps must be between 0 and 10.')
         end
         for _,key in ipairs({'columnGap','rowGap','allGap'}) do assert(options.spacing[key]~=nil,'A layout gap is missing.') end
+        assert(options.fadeScope==nil or options.fadeScope=='colors' or options.fadeScope=='show','Invalid fade button mode.')
     end
 
     function panel.layoutOptionsJson(options)
         local spacing=options.spacing
         return ',"fadeTimes":['..table.concat(options.fadeTimes,',')..'],"spacing":{"columnGap":'..spacing.columnGap
-            ..',"rowGap":'..spacing.rowGap..',"allGap":'..spacing.allGap..'}'
+            ..',"rowGap":'..spacing.rowGap..',"allGap":'..spacing.allGap..'},"fadeScope":"'..(options.fadeScope or 'colors')..'"'
     end
 
     function panel.readLayoutSettings(config)
@@ -31,17 +32,24 @@ return {order=21,install=function(panel)
         if not macro then return nil end
         local object=handle('Macro 1.'..macro)
         local text=tostring(object and gma.show.property.get(object,'Info') or '')
-        local layout,image,count,values,gaps,selected=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+)$')
+        -- M= was added later: pickers built before it have no mode and time only their colors.
+        local layout,image,count,values,gaps,selected,scope=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+) M=(%a+)$')
+        if not layout then
+            layout,image,count,values,gaps,selected=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+)$')
+        end
         assert(tonumber(layout)==config.layout,'Fade control ownership changed.')
-        local result={macro=macro,image=tonumber(image),count=tonumber(count),fadeTimes={},spacing={},fade=tonumber(selected)}
+        local result={macro=macro,image=tonumber(image),count=tonumber(count),fadeTimes={},spacing={},fade=tonumber(selected),fadeScope=scope or 'colors'}
         for value in values:gmatch('[^,]+') do result.fadeTimes[#result.fadeTimes+1]=tonumber(value) end
         local index=1
         for value in gaps:gmatch('[^,]+') do result.spacing[({'columnGap','rowGap','allGap'})[index]]=tonumber(value);index=index+1 end
         assert(result.count==#result.fadeTimes and result.image,'Invalid fade controls.')
         panel.validateLayoutOptions(result)
-        local current=gma.show.getvar('TPPW_FADE_'..config.layout)
-        current=tonumber(current)
-        for _,value in ipairs(result.fadeTimes) do if value==current then result.fade=current end end
+        if result.fadeScope=='colors' then
+            -- The variable may not have loaded with the show; tonumber fails when getvar returns nothing at all.
+            local chosen=gma.show.getvar('TPPW_FADE_'..config.layout)
+            local current=tonumber(chosen)
+            for _,value in ipairs(result.fadeTimes) do if value==current then result.fade=current end end
+        end
         for offset=0,result.count-1 do
             local control=handle('Macro 1.'..(macro+offset))
             assert(control and gma.show.property.get(control,'Info')==text,'Fade macro ownership changed.')
@@ -62,22 +70,28 @@ return {order=21,install=function(panel)
             for offset=0,count+1 do config.registerOwned('Image '..(image+offset)) end
         end
         local spacing=config.spacing
+        local scope=config.fadeScope or 'colors'
         local text='TPPWT L='..config.layout..' I='..image..' N='..count..' V='..table.concat(times,',')
-            ..' SP='..spacing.columnGap..','..spacing.rowGap..','..spacing.allGap..' D='..config.fade
+            ..' SP='..spacing.columnGap..','..spacing.rowGap..','..spacing.allGap..' D='..config.fade..' M='..scope
         for state=1,2 do
             importXml('the-picker-plugin-time-image-'..(image+state-1)..'.xml',imageXml(imageAssets.white[state],'Color Picker Time'),
                 'Image '..(image+state-1),handle('Image '..(image+state-1))~=nil)
         end
         for index,value in ipairs(times) do
             local target=image+1+index
-            local commands={'SetVar $TPPW_FADE_'..config.layout..' = '..value}
+            -- colors: the color macros read this variable in their Goto Fade.
+            -- show: Exec Time (SpecialMaster 2.3) overrides the cue timing of every executor.
+            local commands=scope=='show' and {'On SpecialMaster 2.3','SpecialMaster 2.3 At '..value}
+                or {'SetVar $TPPW_FADE_'..config.layout..' = '..value}
             for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
             commands[#commands+1]='Copy Image '..(image+1)..' At Image '..target..' /m /nc'
-            createMacro(macro+index-1,'Color time '..value..'s',{table.concat(commands,'; ')},{100,100,100})
+            createMacro(macro+index-1,(scope=='show' and 'Exec time ' or 'Color time ')..value..'s',{table.concat(commands,'; ')},{100,100,100})
             local address='Macro 1.'..(macro+index-1)
             gma.cmd('Assign '..address..' /info='..quote(text))
             assert(gma.show.property.get(handle(address),'Info')==text,'Could not save fade controls.')
-            gma.cmd('Copy Image '..(value==config.fade and image+1 or image)..' At Image '..target..(handle('Image '..target) and ' /m' or '')..' /nc')
+            -- Building never changes Exec Time, so in show mode no button can claim to be active yet.
+            local lit=scope=='colors' and value==config.fade
+            gma.cmd('Copy Image '..(lit and image+1 or image)..' At Image '..target..(handle('Image '..target) and ' /m' or '')..' /nc')
             local x=#palette*spacingX+0.75+((index-1)%2)*spacingX
             local y=math.floor((index-1)/2)*math.max(spacingY,1.6)
             objects[#objects+1]=layoutButton(macro+index-1,target,value..'s',x,y)
@@ -88,7 +102,7 @@ return {order=21,install=function(panel)
         info=info:gsub(' XT=%d+','')..' XT='..macro
         gma.cmd('Assign '..first..' /info='..quote(info))
         assert(gma.show.property.get(handle(first),'Info')==info,'Could not link fade controls.')
-        gma.cmd('SetVar $TPPW_FADE_'..config.layout..' = '..config.fade)
+        if scope=='colors' then gma.cmd('SetVar $TPPW_FADE_'..config.layout..' = '..config.fade) end
     end
 
     function panel.configureLayout(config,mode)
@@ -98,9 +112,11 @@ return {order=21,install=function(panel)
         config.previousLayout=previous
         config.fadeTimes=options.fadeTimes
         config.spacing=options.spacing
+        config.fadeScope=options.fadeScope or 'colors'
         if mode=='repair' and previous then config.fade=previous.fade end
         panel.validateLayoutOptions(config)
-        config.gotoSuffix=' Fade $TPPW_FADE_'..config.layout
+        -- Without Fade the Goto keeps MA2's own timing, so Exec Time applies to the colors too.
+        config.gotoSuffix=config.fadeScope=='colors' and ' Fade $TPPW_FADE_'..config.layout or nil
         config.buildLayoutExtras=buildControls
     end
 end}

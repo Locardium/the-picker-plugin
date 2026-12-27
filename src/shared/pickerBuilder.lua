@@ -23,6 +23,12 @@ local function buildPicker(config)
         local settings=config.rows and config.rows[row]
         return colorEnabled(settings,column)
     end
+    -- Instant rows never follow the fade buttons. Rows without a saved definition keep the shared timing.
+    local function isInstant(row)
+        local settings=config.writeDefinition and config.rows and config.rows[row]
+        return settings and settings.timing=='instant' or false
+    end
+    local function gotoSuffix(row) return isInstant(row) and ' Fade 0' or config.gotoSuffix or '' end
     local function metadata(row,column)
         if not config.rows and not config.groupExecutors then return nil end
         local text=(config.writeDefinition and 'TPPW3' or 'TPPW2')..' L='..config.layout..' M='..config.macro..' I='..config.image..' R='..#config.groups
@@ -35,6 +41,7 @@ local function buildPicker(config)
                 local cue=config.cues and config.cues[row][column] or column
                 text=text..' S='..settings.source..' P='..(settings.source=='preset' and settings.presets[column] or 0)..' F='..config.fade..' Q='..cue
                 if settings.source=='wheel' then text=text..' A='..settings.wheelAttribute..' W='..settings.wheelValues[column] end
+                if isInstant(row) then text=text..' T=instant' end
             end
         elseif config.writeDefinition then
             local color=palette[column]
@@ -81,6 +88,8 @@ local function buildPicker(config)
         local sequenceId = newSequence or (config.sequence and (config.sequence + row - 1)) or nil
         local executor = config.executors and config.executors[row] or (config.page .. '.' .. (config.button + row - 1))
         local rowImage = groupImages + (row - 1) * count
+        local rowFade = isInstant(row) and 0 or config.fade
+        local timingChanged = config.timingChanged and config.timingChanged[row]
         for column, color in ipairs(palette) do
             local cue = config.cues and config.cues[row][column] or column
             progress('Cues ' .. groupName .. ' ' .. column .. '/' .. count)
@@ -106,8 +115,8 @@ local function buildPicker(config)
                 gma.cmd('Store ' .. cueTarget .. (config.edit and not freshRow and ' /o' or '') .. ' /use=active /values=true /effects=false /nc')
                 if not handle(cueTarget) then error('Could not store ' .. cueTarget) end
                 gma.cmd('Label ' .. cueTarget .. ' ' .. quote(color.name))
-                gma.cmd('Assign ' .. cueTarget .. ' /fade=' .. config.fade)
             end
+            if active and (record or timingChanged) then gma.cmd('Assign ' .. cueTarget .. ' /fade=' .. rowFade) end
             local imageId = rowImage + column - 1
             local reset = 'Copy Image ' .. config.image .. ' Thru ' .. (config.image + count - 1)
                 .. ' At Image ' .. rowImage .. ' /m /nc'
@@ -119,7 +128,7 @@ local function buildPicker(config)
             if active then gma.cmd('Assign ' .. cueTarget .. ' /cmd=' .. quote(reset .. '; ' .. activate)) end
             gma.cmd('Copy Image ' .. (config.image + column - 1) .. ' At Image ' .. imageId .. (handle('Image '..imageId) and ' /m' or '') .. ' /nc')
             local macroId = groupMacros + (row - 1) * count + column - 1
-            createMacro(macroId, groupName .. ' ' .. color.name .. (active and '' or ' Disabled'), active and {'Goto Cue ' .. cue .. ' Executor ' .. executor .. (config.gotoSuffix or '') .. '; ' .. clearAllIndicator} or {}, color.rgb)
+            createMacro(macroId, groupName .. ' ' .. color.name .. (active and '' or ' Disabled'), active and {'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row) .. '; ' .. clearAllIndicator} or {}, color.rgb)
             storeMetadata(macroId,metadata(row,column))
             if active then objects[#objects + 1] = layoutButton(macroId, imageId, color.name, (column - 1) * spacingX, (row - 1) * spacingY) end
         end
@@ -129,6 +138,9 @@ local function buildPicker(config)
         end
         gma.cmd('Label Executor ' .. executor .. ' ' .. quote('Color ' .. groupName))
         if not handle('Executor ' .. executor) then error('Could not assign executor ' .. executor) end
+        -- The Exec Time master would still slow an instant row down, so its executor ignores it.
+        if isInstant(row) then gma.cmd('Assign Executor ' .. executor .. ' /ignoreexectime=on')
+        elseif timingChanged then gma.cmd('Assign Executor ' .. executor .. ' /ignoreexectime=off') end
         labels[#labels + 1] = layoutLabel(groupName, (row - 1) * spacingY)
     end
 
@@ -138,7 +150,7 @@ local function buildPicker(config)
             if enabled(row,column) then
                 local cue=config.cues and config.cues[row][column] or column
                 local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
-                commands[#commands + 1] = 'Goto Cue ' .. cue .. ' Executor ' .. executor .. (config.gotoSuffix or '')
+                commands[#commands + 1] = 'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row)
             end
         end
         local active=#commands>0

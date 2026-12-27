@@ -190,6 +190,20 @@ return {order=25, install=function(panel)
         return config
     end
 
+    -- MA2 reports no error for a rejected option, so the result is read back from the exported executor.
+    local function instantWarning(config)
+        local failed={}
+        for row,settings in ipairs(config.writeDefinition and config.rows or {}) do
+            if settings.timing=='instant' then
+                local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
+                local ok,current=pcall(panel.snapshotOwnedObject,'Executor '..executor)
+                if not ok or not current.snapshot:find('ignore_exec_time="true"',1,true) then failed[#failed+1]=executor end
+            end
+        end
+        if #failed==0 then return '' end
+        return ' Could not confirm Ignore Exec Time on executor '..table.concat(failed,', ')..': enable it by hand so these rows stay instant while Exec Time is on.'
+    end
+
     function panel.run(repair)
         local config = panel.prepare(repair)
         local mode = repair=='edit' and 'edit' or 'repair'
@@ -246,6 +260,7 @@ return {order=25, install=function(panel)
         gma.cmd('ClearAll')
         gma.cmd('BlindEdit Off')
         if not ok then error(tostring(reason) .. '\nSome objects may be incomplete. Check Command Line Feedback before retrying.') end
+        local timingWarning=instantWarning(config)
         local ownershipWarning=''
         if panel.finishOwnership then
             local recorded,result=pcall(panel.finishOwnership,config)
@@ -253,7 +268,7 @@ return {order=25, install=function(panel)
             if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.' end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
-        panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning
+        panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning..timingWarning
         panel.log('RESULT',panel.status)
         panel.refreshInventory(); panel.saveSettings(); panel.render()
     end

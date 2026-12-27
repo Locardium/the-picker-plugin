@@ -27,6 +27,8 @@ return {order=23,install=function(panel)
                 assert(source=='rgb' or source=='preset' or source=='wheel','Saved row source is missing.')
                 assert(not settings.source or settings.source==source,'Inconsistent row source.')
                 settings.source=source;settings.presets[column]=tonumber(preset)
+                -- Pickers built before per-row timing have no T= and follow the fade buttons.
+                settings.timing=info:find(' T=instant',1,true) and 'instant' or 'buttons'
                 if source=='wheel' then
                     local attribute,value=info:match(' A=(%w+) W=([%d%.%-]+)')
                     value=tonumber(value)
@@ -45,7 +47,7 @@ return {order=23,install=function(panel)
             page=tonumber(pageText);first=math.min(first or tonumber(button),tonumber(button))
         end
         local extra=panel.readLayoutSettings(config)
-        return {id=config.layout,colors=colors,rows=rows,executor=page..'.'..first,fade=extra and extra.fade or fade or 0,fadeTimes=extra and extra.fadeTimes,spacing=extra and extra.spacing}
+        return {id=config.layout,colors=colors,rows=rows,executor=page..'.'..first,fade=extra and extra.fade or fade or 0,fadeTimes=extra and extra.fadeTimes,spacing=extra and extra.spacing,fadeScope=extra and extra.fadeScope}
     end
     function panel.definitionJson(definition)
         return '{"id":'..definition.id..',"colors":'..panel.colorsJson(definition.colors)
@@ -85,17 +87,19 @@ return {order=23,install=function(panel)
             for column,color in ipairs(palette) do config.rgbColors[column]=color.rgb end
             for index,id in ipairs(config.groups) do
                 local old=assert(saved[id],'Original group is missing.')
-                config.rows[index]={group=id,name=panel.rows and panel.rows[index].name or old.name,source=old.source,presets=old.presets,wheelAttribute=old.wheelAttribute,wheelValues=old.wheelValues}
+                config.rows[index]={group=id,name=panel.rows and panel.rows[index].name or old.name,source=old.source,presets=old.presets,timing=old.timing,wheelAttribute=old.wheelAttribute,wheelValues=old.wheelValues}
                 config.cues[index]=old.cues
             end
             config.fade=definition.fade
             return
         end
         config.edit,config.changed,config.changedCount,config.cues=true,{},0,{}
+        config.timingChanged={}
         for index,id in ipairs(config.groups) do
             local row,old=config.rows[index],saved[id]
             config.changed[index]={}
             config.cues[index]={}
+            config.timingChanged[index]=old~=nil and (row.timing or 'buttons')~=old.timing
             if not old then
                 -- Group added in Edit: its sequence is new, so every enabled color is recorded with cue = column.
                 for column=1,#palette do

@@ -1,6 +1,8 @@
 const layoutSettings = (() => {
     const defaults = {columnGap: 0.15, rowGap: 0.45, allGap: 1.35};
     const defaultTimes = [0, 0.25, 0.5, 1, 5, 10];
+    // colors: the buttons time only the picker's own Gotos. show: they drive the Exec Time master (SpecialMaster 2.3).
+    const fadeScopes = ['colors', 'show'];
 
     // state.fade and state.spacing keep the typed text so drafts restore exactly what was entered.
     function load(options) {
@@ -9,6 +11,7 @@ const layoutSettings = (() => {
         if (!times.includes(selected)) times.push(selected);
         state.fadeTimes = times.sort((a, b) => a - b);
         state.fade = String(selected);
+        state.fadeScope = fadeScopes.includes(options.fadeScope) ? options.fadeScope : 'colors';
         state.spacing = Object.fromEntries(Object.keys(defaults).map(key => [key, String(options.spacing?.[key] ?? defaults[key])]));
     }
 
@@ -32,7 +35,7 @@ const layoutSettings = (() => {
         const times = state.fadeTimes.includes(selected) ? [...state.fadeTimes] : [...state.fadeTimes, selected];
         const spacing = {};
         for (const key of Object.keys(defaults)) spacing[key] = Number(state.spacing[key].trim());
-        return {fadeTimes: times.sort((a, b) => a - b), spacing};
+        return {fadeTimes: times.sort((a, b) => a - b), spacing, fadeScope: state.fadeScope};
     }
 
     function gaps() {
@@ -54,8 +57,9 @@ const layoutSettings = (() => {
 
     // The fade chips shown next to the color rows in the preview column.
     function renderPreview() {
+        // In show mode MA2 starts with no time button lit, because building never touches Exec Time.
         $('#time-preview').replaceChildren(...state.fadeTimes.map(time => h('span',
-            {'aria-label': `Fade ${time} seconds`, 'aria-current': String(time === Number(state.fade))},
+            {'aria-label': `Fade ${time} seconds`, 'aria-current': String(state.fadeScope === 'colors' && time === Number(state.fade))},
             h('small', {class: 'time-label'}, `${time} s`))));
         const spacing = gaps();
         $('#time-preview').style.marginLeft = `${(0.75 + spacing.columnGap) * 24}px`;
@@ -89,7 +93,12 @@ const layoutSettings = (() => {
     }
 
     function snapshot() {
-        return {fadeTimes: [...state.fadeTimes], spacing: {...state.spacing}, pendingTime: state.pendingFade};
+        return {fadeTimes: [...state.fadeTimes], spacing: {...state.spacing}, pendingTime: state.pendingFade, fadeScope: state.fadeScope};
+    }
+
+    function setScope(scope) {
+        if (state.mode === 'repair' || !fadeScopes.includes(scope)) return;
+        state.fadeScope = scope;
     }
 
     function validateSnapshot(data) {
@@ -98,12 +107,13 @@ const layoutSettings = (() => {
             || new Set(data.fadeTimes).size !== data.fadeTimes.length
             || data.fadeTimes.some(value => !Number.isFinite(value) || value < 0 || value > 60)
             || !data.spacing || Object.keys(defaults).some(key => typeof data.spacing[key] !== 'string' || data.spacing[key].length > 100)
-            || typeof data.pendingTime !== 'string' || data.pendingTime.length > 100) throw Error('Invalid draft layout settings.');
+            || typeof data.pendingTime !== 'string' || data.pendingTime.length > 100
+            || data.fadeScope !== undefined && !fadeScopes.includes(data.fadeScope)) throw Error('Invalid draft layout settings.');
     }
 
     function restore(data, fade) {
         validateSnapshot(data);
-        load({fade: Number(fade), fadeTimes: data?.fadeTimes});
+        load({fade: Number(fade), fadeTimes: data?.fadeTimes, fadeScope: data?.fadeScope});
         state.fade = fade;
         if (data) {
             state.spacing = {...data.spacing};
@@ -116,5 +126,5 @@ const layoutSettings = (() => {
         if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitPreview).observe($('#preview'));
     }
 
-    return {initialize, load, addTime, removeTime, reset, renderPreview, check, packet, gaps, snapshot, validateSnapshot, restore};
+    return {initialize, load, addTime, removeTime, reset, setScope, renderPreview, check, packet, gaps, snapshot, validateSnapshot, restore};
 })();

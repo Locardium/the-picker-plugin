@@ -6,6 +6,11 @@
         preset: 'Assign a Color Preset to each color, or Off to hide its button. For wheels, rings, RGBW/RGBA or several emitters use presets that contain only the intended attributes.',
     };
 
+    const timingHelp = {
+        buttons: 'This row uses the time chosen with the fade buttons.',
+        instant: 'This row always changes at 0 s, whatever the fade buttons or Exec Time say. Use it for color wheels, which would otherwise cross every color in between.',
+    };
+
     function presetSelect(config, column) {
         const pools = new Map();
         const options = [h('option', {value: '0'}, 'Off — no button')];
@@ -105,12 +110,16 @@
             h('div', {class: 'controls-row'},
                 h('label', null, h('span', {class: 'label-row'}, 'Color source', info(sourceNote)), h('select', {
                     value: config.source,
-                    onchange: event => { config.source = event.target.value; changed({structure: true}); },
+                    onchange: event => { setSource(config, event.target.value); changed({structure: true}); },
                 }, option('rgb', 'RGB – MA colors'), option('preset', 'Color presets – wheels / mixed'), option('wheel', 'Wheel value – percent'))),
                 config.source === 'wheel' && h('label', null, 'Wheel attribute', h('select', {
                     value: config.wheelAttribute,
                     onchange: event => { config.wheelAttribute = event.target.value; changed({structure: true}); },
                 }, option('Color1', 'Color1 \u2013 wheel 1'), option('Color2', 'Color2 \u2013 wheel 2'), option('Color3', 'Color3 \u2013 wheel 3'))),
+                h('label', null, h('span', {class: 'label-row'}, 'Color change time', info(timingHelp[config.timing])), h('select', {
+                    value: config.timing,
+                    onchange: event => { config.timing = event.target.value; changed({structure: true}); },
+                }, option('buttons', 'Follow fade buttons'), option('instant', 'Always instant'))),
                 h('button', {type: 'button', class: 'secondary', disabled: !rowCopy.canCopy(config), onclick: rowCopy.copy,
                     'data-tip': 'Copies this group\u2019s color source and all its assignments (including Off, and the wheel attribute) to every selected group.', 'data-tip-side': 'left'},
                 'Apply to all groups')),
@@ -165,6 +174,9 @@
         // Value edits (wheel percent, name) only need the cards redrawn, not the inspector the user is typing in.
         refresh: renderGrid,
         errors,
-        summary: () => `${state.colors.length} columns · ${disabledAssignments().length} disabled assignments`,
+        summary: () => {
+            const instant = state.groups.map(settings).filter(row => row.timing === 'instant').map(row => row.name);
+            return `${state.colors.length} columns · ${disabledAssignments().length} disabled assignments${instant.length ? ` · Instant: ${instant.join(', ')}` : ''}`;
+        },
     });
 })();

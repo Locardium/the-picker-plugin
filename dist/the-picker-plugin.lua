@@ -293,6 +293,12 @@ local function buildPicker(config)
         local settings=config.rows and config.rows[row]
         return colorEnabled(settings,column)
     end
+    -- Instant rows never follow the fade buttons. Rows without a saved definition keep the shared timing.
+    local function isInstant(row)
+        local settings=config.writeDefinition and config.rows and config.rows[row]
+        return settings and settings.timing=='instant' or false
+    end
+    local function gotoSuffix(row) return isInstant(row) and ' Fade 0' or config.gotoSuffix or '' end
     local function metadata(row,column)
         if not config.rows and not config.groupExecutors then return nil end
         local text=(config.writeDefinition and 'TPPW3' or 'TPPW2')..' L='..config.layout..' M='..config.macro..' I='..config.image..' R='..#config.groups
@@ -305,6 +311,7 @@ local function buildPicker(config)
                 local cue=config.cues and config.cues[row][column] or column
                 text=text..' S='..settings.source..' P='..(settings.source=='preset' and settings.presets[column] or 0)..' F='..config.fade..' Q='..cue
                 if settings.source=='wheel' then text=text..' A='..settings.wheelAttribute..' W='..settings.wheelValues[column] end
+                if isInstant(row) then text=text..' T=instant' end
             end
         elseif config.writeDefinition then
             local color=palette[column]
@@ -351,6 +358,8 @@ local function buildPicker(config)
         local sequenceId = newSequence or (config.sequence and (config.sequence + row - 1)) or nil
         local executor = config.executors and config.executors[row] or (config.page .. '.' .. (config.button + row - 1))
         local rowImage = groupImages + (row - 1) * count
+        local rowFade = isInstant(row) and 0 or config.fade
+        local timingChanged = config.timingChanged and config.timingChanged[row]
         for column, color in ipairs(palette) do
             local cue = config.cues and config.cues[row][column] or column
             progress('Cues ' .. groupName .. ' ' .. column .. '/' .. count)
@@ -376,8 +385,8 @@ local function buildPicker(config)
                 gma.cmd('Store ' .. cueTarget .. (config.edit and not freshRow and ' /o' or '') .. ' /use=active /values=true /effects=false /nc')
                 if not handle(cueTarget) then error('Could not store ' .. cueTarget) end
                 gma.cmd('Label ' .. cueTarget .. ' ' .. quote(color.name))
-                gma.cmd('Assign ' .. cueTarget .. ' /fade=' .. config.fade)
             end
+            if active and (record or timingChanged) then gma.cmd('Assign ' .. cueTarget .. ' /fade=' .. rowFade) end
             local imageId = rowImage + column - 1
             local reset = 'Copy Image ' .. config.image .. ' Thru ' .. (config.image + count - 1)
                 .. ' At Image ' .. rowImage .. ' /m /nc'
@@ -389,7 +398,7 @@ local function buildPicker(config)
             if active then gma.cmd('Assign ' .. cueTarget .. ' /cmd=' .. quote(reset .. '; ' .. activate)) end
             gma.cmd('Copy Image ' .. (config.image + column - 1) .. ' At Image ' .. imageId .. (handle('Image '..imageId) and ' /m' or '') .. ' /nc')
             local macroId = groupMacros + (row - 1) * count + column - 1
-            createMacro(macroId, groupName .. ' ' .. color.name .. (active and '' or ' Disabled'), active and {'Goto Cue ' .. cue .. ' Executor ' .. executor .. (config.gotoSuffix or '') .. '; ' .. clearAllIndicator} or {}, color.rgb)
+            createMacro(macroId, groupName .. ' ' .. color.name .. (active and '' or ' Disabled'), active and {'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row) .. '; ' .. clearAllIndicator} or {}, color.rgb)
             storeMetadata(macroId,metadata(row,column))
             if active then objects[#objects + 1] = layoutButton(macroId, imageId, color.name, (column - 1) * spacingX, (row - 1) * spacingY) end
         end
@@ -399,6 +408,9 @@ local function buildPicker(config)
         end
         gma.cmd('Label Executor ' .. executor .. ' ' .. quote('Color ' .. groupName))
         if not handle('Executor ' .. executor) then error('Could not assign executor ' .. executor) end
+        -- The Exec Time master would still slow an instant row down, so its executor ignores it.
+        if isInstant(row) then gma.cmd('Assign Executor ' .. executor .. ' /ignoreexectime=on')
+        elseif timingChanged then gma.cmd('Assign Executor ' .. executor .. ' /ignoreexectime=off') end
         labels[#labels + 1] = layoutLabel(groupName, (row - 1) * spacingY)
     end
 
@@ -408,7 +420,7 @@ local function buildPicker(config)
             if enabled(row,column) then
                 local cue=config.cues and config.cues[row][column] or column
                 local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
-                commands[#commands + 1] = 'Goto Cue ' .. cue .. ' Executor ' .. executor .. (config.gotoSuffix or '')
+                commands[#commands + 1] = 'Goto Cue ' .. cue .. ' Executor ' .. executor .. gotoSuffix(row)
             end
         end
         local active=#commands>0
@@ -501,6 +513,8 @@ return {order=23,install=function(panel)
                 assert(source=='rgb' or source=='preset' or source=='wheel','Saved row source is missing.')
                 assert(not settings.source or settings.source==source,'Inconsistent row source.')
                 settings.source=source;settings.presets[column]=tonumber(preset)
+                -- Pickers built before per-row timing have no T= and follow the fade buttons.
+                settings.timing=info:find(' T=instant',1,true) and 'instant' or 'buttons'
                 if source=='wheel' then
                     local attribute,value=info:match(' A=(%w+) W=([%d%.%-]+)')
                     value=tonumber(value)
@@ -519,7 +533,7 @@ return {order=23,install=function(panel)
             page=tonumber(pageText);first=math.min(first or tonumber(button),tonumber(button))
         end
         local extra=panel.readLayoutSettings(config)
-        return {id=config.layout,colors=colors,rows=rows,executor=page..'.'..first,fade=extra and extra.fade or fade or 0,fadeTimes=extra and extra.fadeTimes,spacing=extra and extra.spacing}
+        return {id=config.layout,colors=colors,rows=rows,executor=page..'.'..first,fade=extra and extra.fade or fade or 0,fadeTimes=extra and extra.fadeTimes,spacing=extra and extra.spacing,fadeScope=extra and extra.fadeScope}
     end
     function panel.definitionJson(definition)
         return '{"id":'..definition.id..',"colors":'..panel.colorsJson(definition.colors)
@@ -559,17 +573,19 @@ return {order=23,install=function(panel)
             for column,color in ipairs(palette) do config.rgbColors[column]=color.rgb end
             for index,id in ipairs(config.groups) do
                 local old=assert(saved[id],'Original group is missing.')
-                config.rows[index]={group=id,name=panel.rows and panel.rows[index].name or old.name,source=old.source,presets=old.presets,wheelAttribute=old.wheelAttribute,wheelValues=old.wheelValues}
+                config.rows[index]={group=id,name=panel.rows and panel.rows[index].name or old.name,source=old.source,presets=old.presets,timing=old.timing,wheelAttribute=old.wheelAttribute,wheelValues=old.wheelValues}
                 config.cues[index]=old.cues
             end
             config.fade=definition.fade
             return
         end
         config.edit,config.changed,config.changedCount,config.cues=true,{},0,{}
+        config.timingChanged={}
         for index,id in ipairs(config.groups) do
             local row,old=config.rows[index],saved[id]
             config.changed[index]={}
             config.cues[index]={}
+            config.timingChanged[index]=old~=nil and (row.timing or 'buttons')~=old.timing
             if not old then
                 -- Group added in Edit: its sequence is new, so every enabled color is recorded with cue = column.
                 for column=1,#palette do
@@ -790,12 +806,13 @@ return {order=21,install=function(panel)
             assert(type(value)=='number' and value>=0 and value<=10,'Layout gaps must be between 0 and 10.')
         end
         for _,key in ipairs({'columnGap','rowGap','allGap'}) do assert(options.spacing[key]~=nil,'A layout gap is missing.') end
+        assert(options.fadeScope==nil or options.fadeScope=='colors' or options.fadeScope=='show','Invalid fade button mode.')
     end
 
     function panel.layoutOptionsJson(options)
         local spacing=options.spacing
         return ',"fadeTimes":['..table.concat(options.fadeTimes,',')..'],"spacing":{"columnGap":'..spacing.columnGap
-            ..',"rowGap":'..spacing.rowGap..',"allGap":'..spacing.allGap..'}'
+            ..',"rowGap":'..spacing.rowGap..',"allGap":'..spacing.allGap..'},"fadeScope":"'..(options.fadeScope or 'colors')..'"'
     end
 
     function panel.readLayoutSettings(config)
@@ -806,17 +823,24 @@ return {order=21,install=function(panel)
         if not macro then return nil end
         local object=handle('Macro 1.'..macro)
         local text=tostring(object and gma.show.property.get(object,'Info') or '')
-        local layout,image,count,values,gaps,selected=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+)$')
+        -- M= was added later: pickers built before it have no mode and time only their colors.
+        local layout,image,count,values,gaps,selected,scope=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+) M=(%a+)$')
+        if not layout then
+            layout,image,count,values,gaps,selected=text:match('^TPPWT L=(%d+) I=(%d+) N=(%d+) V=(%S+) SP=(%S+) D=(%S+)$')
+        end
         assert(tonumber(layout)==config.layout,'Fade control ownership changed.')
-        local result={macro=macro,image=tonumber(image),count=tonumber(count),fadeTimes={},spacing={},fade=tonumber(selected)}
+        local result={macro=macro,image=tonumber(image),count=tonumber(count),fadeTimes={},spacing={},fade=tonumber(selected),fadeScope=scope or 'colors'}
         for value in values:gmatch('[^,]+') do result.fadeTimes[#result.fadeTimes+1]=tonumber(value) end
         local index=1
         for value in gaps:gmatch('[^,]+') do result.spacing[({'columnGap','rowGap','allGap'})[index]]=tonumber(value);index=index+1 end
         assert(result.count==#result.fadeTimes and result.image,'Invalid fade controls.')
         panel.validateLayoutOptions(result)
-        local current=gma.show.getvar('TPPW_FADE_'..config.layout)
-        current=tonumber(current)
-        for _,value in ipairs(result.fadeTimes) do if value==current then result.fade=current end end
+        if result.fadeScope=='colors' then
+            -- The variable may not have loaded with the show; tonumber fails when getvar returns nothing at all.
+            local chosen=gma.show.getvar('TPPW_FADE_'..config.layout)
+            local current=tonumber(chosen)
+            for _,value in ipairs(result.fadeTimes) do if value==current then result.fade=current end end
+        end
         for offset=0,result.count-1 do
             local control=handle('Macro 1.'..(macro+offset))
             assert(control and gma.show.property.get(control,'Info')==text,'Fade macro ownership changed.')
@@ -837,22 +861,28 @@ return {order=21,install=function(panel)
             for offset=0,count+1 do config.registerOwned('Image '..(image+offset)) end
         end
         local spacing=config.spacing
+        local scope=config.fadeScope or 'colors'
         local text='TPPWT L='..config.layout..' I='..image..' N='..count..' V='..table.concat(times,',')
-            ..' SP='..spacing.columnGap..','..spacing.rowGap..','..spacing.allGap..' D='..config.fade
+            ..' SP='..spacing.columnGap..','..spacing.rowGap..','..spacing.allGap..' D='..config.fade..' M='..scope
         for state=1,2 do
             importXml('the-picker-plugin-time-image-'..(image+state-1)..'.xml',imageXml(imageAssets.white[state],'Color Picker Time'),
                 'Image '..(image+state-1),handle('Image '..(image+state-1))~=nil)
         end
         for index,value in ipairs(times) do
             local target=image+1+index
-            local commands={'SetVar $TPPW_FADE_'..config.layout..' = '..value}
+            -- colors: the color macros read this variable in their Goto Fade.
+            -- show: Exec Time (SpecialMaster 2.3) overrides the cue timing of every executor.
+            local commands=scope=='show' and {'On SpecialMaster 2.3','SpecialMaster 2.3 At '..value}
+                or {'SetVar $TPPW_FADE_'..config.layout..' = '..value}
             for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
             commands[#commands+1]='Copy Image '..(image+1)..' At Image '..target..' /m /nc'
-            createMacro(macro+index-1,'Color time '..value..'s',{table.concat(commands,'; ')},{100,100,100})
+            createMacro(macro+index-1,(scope=='show' and 'Exec time ' or 'Color time ')..value..'s',{table.concat(commands,'; ')},{100,100,100})
             local address='Macro 1.'..(macro+index-1)
             gma.cmd('Assign '..address..' /info='..quote(text))
             assert(gma.show.property.get(handle(address),'Info')==text,'Could not save fade controls.')
-            gma.cmd('Copy Image '..(value==config.fade and image+1 or image)..' At Image '..target..(handle('Image '..target) and ' /m' or '')..' /nc')
+            -- Building never changes Exec Time, so in show mode no button can claim to be active yet.
+            local lit=scope=='colors' and value==config.fade
+            gma.cmd('Copy Image '..(lit and image+1 or image)..' At Image '..target..(handle('Image '..target) and ' /m' or '')..' /nc')
             local x=#palette*spacingX+0.75+((index-1)%2)*spacingX
             local y=math.floor((index-1)/2)*math.max(spacingY,1.6)
             objects[#objects+1]=layoutButton(macro+index-1,target,value..'s',x,y)
@@ -863,7 +893,7 @@ return {order=21,install=function(panel)
         info=info:gsub(' XT=%d+','')..' XT='..macro
         gma.cmd('Assign '..first..' /info='..quote(info))
         assert(gma.show.property.get(handle(first),'Info')==info,'Could not link fade controls.')
-        gma.cmd('SetVar $TPPW_FADE_'..config.layout..' = '..config.fade)
+        if scope=='colors' then gma.cmd('SetVar $TPPW_FADE_'..config.layout..' = '..config.fade) end
     end
 
     function panel.configureLayout(config,mode)
@@ -873,9 +903,11 @@ return {order=21,install=function(panel)
         config.previousLayout=previous
         config.fadeTimes=options.fadeTimes
         config.spacing=options.spacing
+        config.fadeScope=options.fadeScope or 'colors'
         if mode=='repair' and previous then config.fade=previous.fade end
         panel.validateLayoutOptions(config)
-        config.gotoSuffix=' Fade $TPPW_FADE_'..config.layout
+        -- Without Fade the Goto keeps MA2's own timing, so Exec Time applies to the colors too.
+        config.gotoSuffix=config.fadeScope=='colors' and ' Fade $TPPW_FADE_'..config.layout or nil
         config.buildLayoutExtras=buildControls
     end
 end}
@@ -1557,6 +1589,20 @@ return {order=25, install=function(panel)
         return config
     end
 
+    -- MA2 reports no error for a rejected option, so the result is read back from the exported executor.
+    local function instantWarning(config)
+        local failed={}
+        for row,settings in ipairs(config.writeDefinition and config.rows or {}) do
+            if settings.timing=='instant' then
+                local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
+                local ok,current=pcall(panel.snapshotOwnedObject,'Executor '..executor)
+                if not ok or not current.snapshot:find('ignore_exec_time="true"',1,true) then failed[#failed+1]=executor end
+            end
+        end
+        if #failed==0 then return '' end
+        return ' Could not confirm Ignore Exec Time on executor '..table.concat(failed,', ')..': enable it by hand so these rows stay instant while Exec Time is on.'
+    end
+
     function panel.run(repair)
         local config = panel.prepare(repair)
         local mode = repair=='edit' and 'edit' or 'repair'
@@ -1613,6 +1659,7 @@ return {order=25, install=function(panel)
         gma.cmd('ClearAll')
         gma.cmd('BlindEdit Off')
         if not ok then error(tostring(reason) .. '\nSome objects may be incomplete. Check Command Line Feedback before retrying.') end
+        local timingWarning=instantWarning(config)
         local ownershipWarning=''
         if panel.finishOwnership then
             local recorded,result=pcall(panel.finishOwnership,config)
@@ -1620,7 +1667,7 @@ return {order=25, install=function(panel)
             if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.' end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
-        panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning
+        panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning..timingWarning
         panel.log('RESULT',panel.status)
         panel.refreshInventory(); panel.saveSettings(); panel.render()
     end
@@ -1851,8 +1898,9 @@ return {order=20,install=function(panel)
         local aliases={}
         for index,row in ipairs(rows) do
             assert(type(row)=='table' and row.group==groups[index],'Row/group order does not match.')
-            for key in pairs(row) do assert(key=='group' or key=='name' or key=='source' or key=='presets' or key=='refresh' or key=='wheelAttribute' or key=='wheelValues','Unexpected row field.') end
+            for key in pairs(row) do assert(key=='group' or key=='name' or key=='source' or key=='presets' or key=='refresh' or key=='wheelAttribute' or key=='wheelValues' or key=='timing','Unexpected row field.') end
             assert(row.refresh==nil or row.refresh==0 or row.refresh==1,'Invalid row refresh flag.')
+            assert(row.timing==nil or row.timing=='buttons' or row.timing=='instant','Invalid row timing.')
             assert(type(row.name)=='string' and #row.name>=1 and #row.name<=64 and row.name:find('%S')
                 and not row.name:find('[%z\1-\31";{}%[%]]'),'Use a short row name without quotes, brackets or semicolons.')
             assert(not aliases[row.name:lower()],'Use a different display name for each row.')
@@ -1913,6 +1961,8 @@ return {order=20,install=function(panel)
                 for token in tostring(values or ''):gmatch('%d+') do presets[#presets+1]=tonumber(token) end
                 if #presets==#palette then
                     local row={group=id,name=name,source=source,presets=presets}
+                    local timing=gma.user.getvar(prefix..'TIMING')
+                    if timing=='buttons' or timing=='instant' then row.timing=timing end
                     if source=='wheel' then
                         row.wheelAttribute=gma.user.getvar(prefix..'WHEEL_ATTRIBUTE')
                         row.wheelValues={}
@@ -1931,6 +1981,7 @@ return {order=20,install=function(panel)
         for _,row in ipairs(rows or {}) do
             result[#result+1]='{"group":'..row.group..',"name":'..panel.jsonString(row.name)
                 ..',"source":'..panel.jsonString(row.source)..',"presets":['..table.concat(row.presets,',')..']'
+                ..(row.timing and ',"timing":'..panel.jsonString(row.timing) or '')
                 ..(row.source=='wheel' and ',"wheelAttribute":'..panel.jsonString(row.wheelAttribute)..',"wheelValues":['..table.concat(row.wheelValues,',')..']' or '')..'}'
         end
         return '['..table.concat(result,',')..']'
@@ -1942,6 +1993,7 @@ return {order=20,install=function(panel)
             gma.user.setvar(prefix..'NAME',row.name)
             gma.user.setvar(prefix..'SOURCE',row.source)
             gma.user.setvar(prefix..'PRESETS',table.concat(row.presets,','))
+            gma.user.setvar(prefix..'TIMING',row.timing or 'buttons')
             if row.source=='wheel' then
                 gma.user.setvar(prefix..'WHEEL_ATTRIBUTE',row.wheelAttribute)
                 gma.user.setvar(prefix..'WHEEL_VALUES',table.concat(row.wheelValues,','))
@@ -3867,7 +3919,7 @@ const draft = (() => {
 
     function snapshot() {
         const rows = [...state.rows.values()].map(row => ({
-            group: row.group, name: row.name, source: row.source, refresh: row.refresh || 0,
+            group: row.group, name: row.name, source: row.source, refresh: row.refresh || 0, timing: row.timing,
             presets: [...row.presets], wheelAttribute: row.wheelAttribute || 'Color1',
             wheelValues: row.wheelValues ? [...row.wheelValues] : state.colors.map(() => -1),
         }));
@@ -3932,6 +3984,7 @@ const draft = (() => {
                 || row.presets.length !== data.colors.length
                 || !row.presets.every(id => Number.isInteger(id) && id >= 0 && id <= 9999)
                 || !['Color1', 'Color2', 'Color3'].includes(row.wheelAttribute)
+                || row.timing !== undefined && !['buttons', 'instant'].includes(row.timing)
                 || !Array.isArray(row.wheelValues) || row.wheelValues.length !== data.colors.length
                 || !row.wheelValues.every(Number.isFinite)) throw Error('Invalid draft rows.');
             ids.add(row.group);
@@ -3950,7 +4003,7 @@ const draft = (() => {
         const removedGroups = data.groups.some(id => !available.has(id));
         state.groups = data.groups.filter(id => available.has(id));
         state.rows = new Map(data.rows.filter(row => available.has(row.group)).map(row => [row.group, {
-            group: row.group, name: row.name, source: row.source, refresh: row.refresh === 1 ? 1 : 0,
+            group: row.group, name: row.name, source: row.source, refresh: row.refresh === 1 ? 1 : 0, timing: row.timing,
             presets: [...row.presets], wheelAttribute: row.wheelAttribute, wheelValues: [...row.wheelValues],
         }]));
         state.colors = data.colors.map(color => ({key: color.key, name: color.name, rgb: [...color.rgb]}));
@@ -4033,6 +4086,8 @@ const draft = (() => {
 const layoutSettings = (() => {
     const defaults = {columnGap: 0.15, rowGap: 0.45, allGap: 1.35};
     const defaultTimes = [0, 0.25, 0.5, 1, 5, 10];
+    // colors: the buttons time only the picker's own Gotos. show: they drive the Exec Time master (SpecialMaster 2.3).
+    const fadeScopes = ['colors', 'show'];
 
     // state.fade and state.spacing keep the typed text so drafts restore exactly what was entered.
     function load(options) {
@@ -4041,6 +4096,7 @@ const layoutSettings = (() => {
         if (!times.includes(selected)) times.push(selected);
         state.fadeTimes = times.sort((a, b) => a - b);
         state.fade = String(selected);
+        state.fadeScope = fadeScopes.includes(options.fadeScope) ? options.fadeScope : 'colors';
         state.spacing = Object.fromEntries(Object.keys(defaults).map(key => [key, String(options.spacing?.[key] ?? defaults[key])]));
     }
 
@@ -4064,7 +4120,7 @@ const layoutSettings = (() => {
         const times = state.fadeTimes.includes(selected) ? [...state.fadeTimes] : [...state.fadeTimes, selected];
         const spacing = {};
         for (const key of Object.keys(defaults)) spacing[key] = Number(state.spacing[key].trim());
-        return {fadeTimes: times.sort((a, b) => a - b), spacing};
+        return {fadeTimes: times.sort((a, b) => a - b), spacing, fadeScope: state.fadeScope};
     }
 
     function gaps() {
@@ -4086,8 +4142,9 @@ const layoutSettings = (() => {
 
     // The fade chips shown next to the color rows in the preview column.
     function renderPreview() {
+        // In show mode MA2 starts with no time button lit, because building never touches Exec Time.
         $('#time-preview').replaceChildren(...state.fadeTimes.map(time => h('span',
-            {'aria-label': `Fade ${time} seconds`, 'aria-current': String(time === Number(state.fade))},
+            {'aria-label': `Fade ${time} seconds`, 'aria-current': String(state.fadeScope === 'colors' && time === Number(state.fade))},
             h('small', {class: 'time-label'}, `${time} s`))));
         const spacing = gaps();
         $('#time-preview').style.marginLeft = `${(0.75 + spacing.columnGap) * 24}px`;
@@ -4121,7 +4178,12 @@ const layoutSettings = (() => {
     }
 
     function snapshot() {
-        return {fadeTimes: [...state.fadeTimes], spacing: {...state.spacing}, pendingTime: state.pendingFade};
+        return {fadeTimes: [...state.fadeTimes], spacing: {...state.spacing}, pendingTime: state.pendingFade, fadeScope: state.fadeScope};
+    }
+
+    function setScope(scope) {
+        if (state.mode === 'repair' || !fadeScopes.includes(scope)) return;
+        state.fadeScope = scope;
     }
 
     function validateSnapshot(data) {
@@ -4130,12 +4192,13 @@ const layoutSettings = (() => {
             || new Set(data.fadeTimes).size !== data.fadeTimes.length
             || data.fadeTimes.some(value => !Number.isFinite(value) || value < 0 || value > 60)
             || !data.spacing || Object.keys(defaults).some(key => typeof data.spacing[key] !== 'string' || data.spacing[key].length > 100)
-            || typeof data.pendingTime !== 'string' || data.pendingTime.length > 100) throw Error('Invalid draft layout settings.');
+            || typeof data.pendingTime !== 'string' || data.pendingTime.length > 100
+            || data.fadeScope !== undefined && !fadeScopes.includes(data.fadeScope)) throw Error('Invalid draft layout settings.');
     }
 
     function restore(data, fade) {
         validateSnapshot(data);
-        load({fade: Number(fade), fadeTimes: data?.fadeTimes});
+        load({fade: Number(fade), fadeTimes: data?.fadeTimes, fadeScope: data?.fadeScope});
         state.fade = fade;
         if (data) {
             state.spacing = {...data.spacing};
@@ -4148,7 +4211,7 @@ const layoutSettings = (() => {
         if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitPreview).observe($('#preview'));
     }
 
-    return {initialize, load, addTime, removeTime, reset, renderPreview, check, packet, gaps, snapshot, validateSnapshot, restore};
+    return {initialize, load, addTime, removeTime, reset, setScope, renderPreview, check, packet, gaps, snapshot, validateSnapshot, restore};
 })();
 
 // Page shown instead of the wizard when MA2 finds picker objects that differ from what the plugin created.
@@ -4395,7 +4458,7 @@ const rowCopy = (() => {
         for (const id of state.groups) {
             if (id === state.editGroup) continue;
             const target = settings(id);
-            target.source = source.source;
+            setSource(target, source.source);
             if (source.source === 'preset') target.presets = [...source.presets];
             else {
                 target.wheelAttribute = source.wheelAttribute;
@@ -4539,7 +4602,7 @@ function deletionSummary() {
         const previous = state.mode;
         state.mode = mode;
         // Leaving a loaded picker for Create must not carry its saved fade into the new one.
-        if (mode === 'create' && (previous === 'edit' || previous === 'repair')) layoutSettings.load({fade: 0, fadeTimes: state.fadeTimes, spacing: state.spacing});
+        if (mode === 'create' && (previous === 'edit' || previous === 'repair')) layoutSettings.load({fade: 0, fadeTimes: state.fadeTimes, spacing: state.spacing, fadeScope: state.fadeScope});
         if (mode === 'edit' && !hasDefinition(state.layoutId)) state.layoutId = session.layouts.find(layout => hasDefinition(layout.id)).id;
         if (mode === 'create') changed({structure: true});
         else if (deletion.active()) {
@@ -4812,6 +4875,11 @@ function deletionSummary() {
         preset: 'Assign a Color Preset to each color, or Off to hide its button. For wheels, rings, RGBW/RGBA or several emitters use presets that contain only the intended attributes.',
     };
 
+    const timingHelp = {
+        buttons: 'This row uses the time chosen with the fade buttons.',
+        instant: 'This row always changes at 0 s, whatever the fade buttons or Exec Time say. Use it for color wheels, which would otherwise cross every color in between.',
+    };
+
     function presetSelect(config, column) {
         const pools = new Map();
         const options = [h('option', {value: '0'}, 'Off — no button')];
@@ -4911,12 +4979,16 @@ function deletionSummary() {
             h('div', {class: 'controls-row'},
                 h('label', null, h('span', {class: 'label-row'}, 'Color source', info(sourceNote)), h('select', {
                     value: config.source,
-                    onchange: event => { config.source = event.target.value; changed({structure: true}); },
+                    onchange: event => { setSource(config, event.target.value); changed({structure: true}); },
                 }, option('rgb', 'RGB – MA colors'), option('preset', 'Color presets – wheels / mixed'), option('wheel', 'Wheel value – percent'))),
                 config.source === 'wheel' && h('label', null, 'Wheel attribute', h('select', {
                     value: config.wheelAttribute,
                     onchange: event => { config.wheelAttribute = event.target.value; changed({structure: true}); },
                 }, option('Color1', 'Color1 \u2013 wheel 1'), option('Color2', 'Color2 \u2013 wheel 2'), option('Color3', 'Color3 \u2013 wheel 3'))),
+                h('label', null, h('span', {class: 'label-row'}, 'Color change time', info(timingHelp[config.timing])), h('select', {
+                    value: config.timing,
+                    onchange: event => { config.timing = event.target.value; changed({structure: true}); },
+                }, option('buttons', 'Follow fade buttons'), option('instant', 'Always instant'))),
                 h('button', {type: 'button', class: 'secondary', disabled: !rowCopy.canCopy(config), onclick: rowCopy.copy,
                     'data-tip': 'Copies this group\u2019s color source and all its assignments (including Off, and the wheel attribute) to every selected group.', 'data-tip-side': 'left'},
                 'Apply to all groups')),
@@ -4971,13 +5043,31 @@ function deletionSummary() {
         // Value edits (wheel percent, name) only need the cards redrawn, not the inspector the user is typing in.
         refresh: renderGrid,
         errors,
-        summary: () => `${state.colors.length} columns · ${disabledAssignments().length} disabled assignments`,
+        summary: () => {
+            const instant = state.groups.map(settings).filter(row => row.timing === 'instant').map(row => row.name);
+            return `${state.colors.length} columns · ${disabledAssignments().length} disabled assignments${instant.length ? ` · Instant: ${instant.join(', ')}` : ''}`;
+        },
     });
 })();
 
 (() => {
     const maxTimes = 12;
     const gapFields = [['columnGap', 'Horizontal gap'], ['rowGap', 'Vertical gap'], ['allGap', 'ALL row gap']];
+
+    const scopeHelp = {
+        colors: 'Each button sets the fade of the next color changes only. The color macros run Goto Cue … Fade <time> on the picker’s executors, so positions, dimmer and every other executor keep their own timing. Groups set to Always instant in Colors ignore these buttons.',
+        show: 'Each button runs On SpecialMaster 2.3 and SpecialMaster 2.3 At <time>: the Exec Time master, which overrides the cue timing of every executor in the show (colors, positions, sequences). Executors with Exec Time disabled in their options keep their own timing. Building the picker never touches Exec Time, so no button starts lit. Groups set to Always instant in Colors ignore Exec Time.',
+    };
+
+    function scopeRow() {
+        const option = (value, text) => h('option', {value}, text);
+        return h('div', {class: 'controls-row'},
+            h('label', null, h('span', {class: 'label-row'}, 'Buttons control', info(scopeHelp[state.fadeScope])), h('select', {
+                value: state.fadeScope,
+                disabled: state.mode === 'repair',
+                onchange: event => { layoutSettings.setScope(event.target.value); changed({structure: true}); },
+            }, option('colors', 'Only colors – picker Goto fade'), option('show', 'Whole show – Exec Time master'))));
+    }
 
     function fadeCard() {
         const add = () => {
@@ -4987,7 +5077,11 @@ function deletionSummary() {
             $('#new-fade').focus();
         };
         return h('section', {class: 'panel'},
-            h('h3', null, 'Fade buttons ', info('The yellow chip is the starting fade. These buttons also appear in the MA2 layout and set the fade for the next color changes. Up to 12 times, 0-60 seconds.')),
+            h('h3', null, 'Fade buttons ', info(state.fadeScope === 'colors'
+                ? 'The yellow chip is the starting fade. These buttons also appear in the MA2 layout and set the fade for the next color changes. Up to 12 times, 0-60 seconds.'
+                : 'These buttons appear in the MA2 layout and set the Exec Time master. The yellow chip is only the fade stored in the color cues, used while Exec Time is off. Up to 12 times, 0-60 seconds.')),
+            scopeRow(),
+            h('p', {class: 'note'}, scopeHelp[state.fadeScope]),
             h('div', {class: 'chips', role: 'group', 'aria-label': 'Fade times'}, state.fadeTimes.map(time => h('span',
                 {class: 'chip fade-chip' + (time === Number(state.fade) ? ' selected' : '')},
                 h('button', {type: 'button', class: 'chip-main', 'aria-pressed': String(time === Number(state.fade)),
@@ -5037,7 +5131,7 @@ function deletionSummary() {
         available: state => state.mode === 'create' || state.mode === 'edit',
         render,
         errors: () => [layoutSettings.check()].filter(Boolean),
-        summary: () => `${state.fadeTimes.length} fade times · Default ${state.fade} s · gaps ${state.spacing.columnGap} / ${state.spacing.rowGap} / ${state.spacing.allGap}`,
+        summary: () => `${state.fadeScope === 'show' ? 'Exec Time' : 'Color'} fade · ${state.fadeTimes.length} times · Default ${state.fade} s · gaps ${state.spacing.columnGap} / ${state.spacing.rowGap} / ${state.spacing.allGap}`,
     });
 })();
 
@@ -5147,6 +5241,7 @@ const state = {
     deleteId: initialDeleteId(),
     fade: '0',
     fadeTimes: [],
+    fadeScope: 'colors',
     spacing: {},
     pendingFade: '',
     busy: false,
@@ -5250,7 +5345,19 @@ function settings(id) {
     const row = state.rows.get(id);
     row.wheelAttribute ||= 'Color1';
     row.wheelValues ||= state.colors.map(() => -1);
+    row.timing ||= defaultTiming(row.source);
     return row;
+}
+
+// A color wheel that fades slowly crosses every color in between, so wheel rows start as instant.
+function defaultTiming(source) {
+    return source === 'wheel' ? 'instant' : 'buttons';
+}
+
+// Only switching to or from the wheel resets the timing; other source changes keep the user's choice.
+function setSource(row, source) {
+    if ((row.source === 'wheel') !== (source === 'wheel')) row.timing = defaultTiming(source);
+    row.source = source;
 }
 
 function enabled(id, column) {
@@ -5412,7 +5519,7 @@ function packet() {
     }
     const rows = state.groups.map(id => {
         const row = settings(id);
-        const result = {group: id, name: row.name.trim(), source: row.source, refresh: row.refresh || 0, presets: [...row.presets]};
+        const result = {group: id, name: row.name.trim(), source: row.source, refresh: row.refresh || 0, presets: [...row.presets], timing: row.timing};
         if (row.source === 'wheel') {
             result.wheelAttribute = row.wheelAttribute;
             result.wheelValues = [...row.wheelValues];
@@ -5555,7 +5662,7 @@ sessionWatch.initialize();
         assert(packet.mode=='create' or packet.mode=='repair' or packet.mode=='edit','Invalid picker mode.')
         panel.resetPalette()
         if packet.version==3 then panel.useColors(packet.colors) end
-        if packet.fadeTimes~=nil or packet.spacing~=nil then panel.validateLayoutOptions(packet) end
+        if packet.fadeTimes~=nil or packet.spacing~=nil or packet.fadeScope~=nil then panel.validateLayoutOptions(packet) end
         assert(packet.revision==nil or type(packet.revision)=='number' and packet.revision%1==0 and packet.revision>=0 and packet.revision<=20,'Invalid configuration revision.')
         validateIds(packet.groups,nil,'Group')
         if packet.version>=2 then panel.validateRows(packet.rows,packet.groups,packet.mode~='repair')
@@ -5728,7 +5835,7 @@ sessionWatch.initialize();
         panel.presets=packet.presets or panel.presets
         panel.rows=packet.version>=2 and packet.rows or nil
         panel.fade,panel.repairId=packet.fade,packet.repairId
-        panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing} or nil
+        panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing,fadeScope=packet.fadeScope} or nil
         local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
         if ready then return true end
         return nil,'The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'
