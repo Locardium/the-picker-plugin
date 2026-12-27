@@ -44,10 +44,10 @@
         $('#side-panel').hidden = false;
         $('#side-panel').replaceChildren(h('h3', null, 'After saving'), h('ol', {class: 'after-steps'},
             h('li', null, 'Return to grandMA2.'),
-            h('li', null, 'Press OK to import the configuration.'),
+            h('li', null, 'It finds the file in a few seconds. There is nothing to press.'),
             h('li', null, deleting ? 'MA2 verifies every object and shows the final confirmation. If some changed, you review them first.'
                 : state.mode === 'check' ? 'MA2 compares every object. If some changed, a new page opens to review them.'
-                : 'Verify the generated layout.')));
+                : 'Confirm the summary, then verify the generated layout.')));
     }
 
     function render(container) {

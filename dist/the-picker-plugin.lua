@@ -2163,7 +2163,13 @@ return {order=25, install=function(panel)
 
     function panel.run(repair)
         local config = panel.prepare(repair)
-        local mode = repair=='edit' and 'edit' or 'repair'
+        if config.allowExisting then
+            -- A review waits in the browser while the show stays usable, so it comes before the final confirmation:
+            -- nothing can change between that confirmation and the build, which clears the programmer.
+            local verified,problem = panel.resolveOwnership(config.layout,repair=='edit' and 'edit' or 'repair')
+            config = panel.prepare(repair)
+            config.verifiedOwnership,config.ownershipProblem = verified,problem
+        end
         local names = {}
         for row, id in ipairs(panel.groups) do names[#names + 1] = panel.rows and panel.rows[row].name or panel.name('Group', id) end
         local addedNames,removedNames={},{}
@@ -2186,7 +2192,6 @@ return {order=25, install=function(panel)
         if not confirmed then return end
         gma.cmd('SelectDrive 1')
         if config.allowExisting then
-            config.verifiedOwnership,config.ownershipProblem=panel.resolveOwnership(config.layout,mode)
             if #(config.removed or {})>0 then
                 if not config.verifiedOwnership then
                     error('Groups cannot be removed from this picker. Nothing was changed.\n'..config.ownershipProblem,0)
@@ -2563,8 +2568,10 @@ return {order=20,install=function(panel)
 end}
 end)
 registerModule("session", function()
--- Browser session: exports the HTML, validates the saved JSON packet and runs the wait-for-OK loop.
+-- Browser session: exports the HTML, waits in the background for the saved JSON packet and validates it.
 return {order=30,install=function(panel)
+    local checkInterval=1 -- seconds between looks at the Downloads folder
+    local reminderInterval=300 -- seconds without a saved configuration before asking whether to keep waiting
     local htmlTemplate=[====[<!doctype html>
 <!-- ThePickerPlugin configurator v1.0.0 -->
 <html lang="en">
@@ -4236,7 +4243,7 @@ ol {
 </dialog>
 <dialog class="confirmation-dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message"><h2 id="confirm-title"></h2><div id="confirm-message"></div><div class="dialog-actions"><button id="cancel-confirm" type="button" autofocus>Cancel</button><button id="accept-confirm" type="button"></button></div></dialog>
 <dialog class="confirmation-dialog" id="ended-dialog" aria-labelledby="ended-title" aria-describedby="ended-message"><h2 id="ended-title">Session ended</h2><p id="ended-message">This setup page is no longer connected to grandMA2. Close this tab and run the plugin again to make changes.</p></dialog>
-<dialog class="confirmation-dialog" id="saved-dialog" aria-labelledby="saved-title" aria-describedby="saved-message"><h2 id="saved-title">Configuration saved</h2><p id="saved-message">You can close this page. Return to grandMA2, press OK and follow the steps there.</p><div class="dialog-actions"><button id="close-saved" class="primary" type="button" autofocus>Close</button></div></dialog>
+<dialog class="confirmation-dialog" id="saved-dialog" aria-labelledby="saved-title" aria-describedby="saved-message"><h2 id="saved-title">Configuration saved</h2><p id="saved-message">You can close this page. Return to grandMA2: it finds the file in a few seconds and shows the next step. If nothing happens, run the plugin again there.</p><div class="dialog-actions"><button id="close-saved" class="primary" type="button" autofocus>Close</button></div></dialog>
 <dialog class="confirmation-dialog" id="carried-dialog" aria-labelledby="carried-title" aria-describedby="carried-message"><h2 id="carried-title">Use previous settings?</h2><p id="carried-message"></p><p>Pickers already in this show are kept either way.</p><div class="dialog-actions"><button id="discard-carried" type="button">Start from scratch</button><button id="keep-carried" class="primary" type="button" autofocus>Continue with them</button></div></dialog>
 <dialog class="confirmation-dialog" id="draft-dialog" aria-labelledby="draft-title" aria-describedby="draft-message"><h2 id="draft-title">Resume draft?</h2><p id="draft-message"></p><div class="dialog-actions"><button id="discard-draft" type="button">Start fresh</button><button id="resume-draft" class="primary" type="button" autofocus>Resume draft</button></div></dialog>
 <script id="session" type="application/json">__SESSION_DATA__</script>
@@ -5914,10 +5921,10 @@ function deletionSummary() {
         $('#side-panel').hidden = false;
         $('#side-panel').replaceChildren(h('h3', null, 'After saving'), h('ol', {class: 'after-steps'},
             h('li', null, 'Return to grandMA2.'),
-            h('li', null, 'Press OK to import the configuration.'),
+            h('li', null, 'It finds the file in a few seconds. There is nothing to press.'),
             h('li', null, deleting ? 'MA2 verifies every object and shows the final confirmation. If some changed, you review them first.'
                 : state.mode === 'check' ? 'MA2 compares every object. If some changed, a new page opens to review them.'
-                : 'Verify the generated layout.')));
+                : 'Confirm the summary, then verify the generated layout.')));
     }
 
     function render(container) {
@@ -6271,10 +6278,10 @@ function packet() {
 
 // What the page tells the user after downloading each kind of request.
 const savedMessages = {
-    delete: ['Deletion request saved', 'Deletion request downloaded. Return to MA2 and press OK to verify objects and review the final confirmation.'],
-    check: ['Check request saved', 'Check request downloaded. Return to MA2 and press OK to compare the objects.'],
-    fix: ['Choices saved', 'Choices downloaded. Return to MA2 and press OK to apply them.'],
-    default: ['Configuration saved', 'Download requested. Return to MA2 and press OK. Standard Downloads is checked automatically.'],
+    delete: ['Deletion request saved', 'Deletion request downloaded. MA2 verifies the objects and asks for a final confirmation.'],
+    check: ['Check request saved', 'Check request downloaded. MA2 compares the objects now.'],
+    fix: ['Choices saved', 'Choices downloaded. MA2 applies them now.'],
+    default: ['Configuration saved', 'Download requested. MA2 finds it in a few seconds and asks for a final confirmation.'],
 };
 
 // createRequest builds and validates the packet; it throws the message to show.
@@ -6409,26 +6416,33 @@ sessionWatch.initialize();
         assert(type(packet.repairId)=='number' and packet.repairId%1==0 and packet.repairId>=0 and packet.repairId<=objectLimit,'Invalid repair layout.')
         return packet
     end
+    -- Files already rejected are skipped until the page saves again, so each problem is reported once.
     function panel.readPacket(session)
         local best,bestPath,bestRevision,reason=nil,nil,-1,nil
+        local contents={}
         for _,path in ipairs(panel.configurationPaths(session)) do
             local file=io.open(path,'rb')
             if file then
-                local source=file:read(131073);file:close()
-                local ok,result=pcall(function() return panel.validatePacket(panel.decodeJson(source or ''),session) end)
-                if ok then
-                    local revision=result.revision or 0
-                    if revision>bestRevision then best,bestPath,bestRevision=result,path,revision end
-                else reason='Configuration could not be accepted:\n'..tostring(result) end
+                local source=file:read(131073) or '';file:close()
+                if source~='' and session.rejected[path]~=source then
+                    contents[path]=source
+                    local ok,result=pcall(function() return panel.validatePacket(panel.decodeJson(source),session) end)
+                    if ok then
+                        local revision=result.revision or 0
+                        if revision>bestRevision then best,bestPath,bestRevision=result,path,revision end
+                    elseif session.contents[path]==source then reason='Configuration could not be accepted:\n'..tostring(result) end
+                    -- An invalid file that is new may still be downloading; it is judged on the next check.
+                end
             end
         end
+        session.contents=contents
         if best then
             -- A review can run in the middle of an Edit, whose colors must survive it.
             if best.mode~='fix' then panel.resetPalette() end
             if best.version==3 and best.colors then panel.useColors(best.colors) end
             return best,nil,bestPath
         end
-        return nil,reason or 'Configuration not found yet. Download the JSON, then press OK again.'
+        return nil,reason
     end
     function panel.consumeSession(session)
         local activePalette=palette
@@ -6461,7 +6475,7 @@ sessionWatch.initialize();
         ThePickerPluginCounter=(ThePickerPluginCounter or 0)+1
         local token=tostring(os.time())..'-'..tostring(math.floor(os.clock()*1000000))..'-'..ThePickerPluginCounter
         local directory=tostring(gma.show.getvar('PATH'))..'/importexport'
-        local session={token=token,filename='the-picker-plugin-'..token..'.json'}
+        local session={token=token,filename='the-picker-plugin-'..token..'.json',contents={},rejected={}}
         session.htmlPath=directory..'/the-picker-plugin.html'
         session.jsonPath=directory..'/'..session.filename
         session.directory=directory
@@ -6476,6 +6490,7 @@ sessionWatch.initialize();
             local stored=gma.show.getvar('TPPW_DRAFT_ID')
             assert(stored==draftId,'Could not initialize the show draft identifier.')
         end
+        session.draftId=draftId
         local showId=directory..'/'..draftId..'/'..showName
         -- Saved settings live in the user profile, so they also show up in other shows and after Save As.
         -- carriedFrom names the show they come from; empty when an older version saved them without it.
@@ -6529,52 +6544,111 @@ sessionWatch.initialize();
         gma.user.setvar('TPPS_EXECUTOR',panel.executor)
         gma.user.setvar('TPPS_FADE',tostring(panel.fade))
         gma.user.setvar('TPPS_REPAIR',tostring(panel.repairId))
-        gma.user.setvar('TPPS_SHOW',panel.showKey)
+        -- The show may have been saved under another name while the page was open.
+        gma.user.setvar('TPPS_SHOW',tostring(gma.show.getvar('TPPW_DRAFT_ID'))..'/'..tostring(gma.show.getvar('SHOWFILE') or '<unnamed>'))
         if panel.lastPickerId then gma.user.setvar('TPPS_RESULT',tostring(panel.lastPickerId)) end
         panel.saveRowSettings()
     end
-    -- Shows a page and waits until accept(packet) takes a saved configuration. Returns that packet, or nil when
-    -- the user cancels. accept returns true, or nil and the reason to keep waiting.
-    local function converse(session,instructions,accept)
-        panel.activeSession=session
-        local opened=panel.tryOpenBrowser(session.htmlPath)
-        local message=(opened and 'The local HTML was sent to your browser.' or 'Open this local HTML in Chrome or Edge:\n'..session.htmlPath)
-            ..'\n\n'..instructions..' The plugin checks your standard Downloads folder automatically.'
-            ..'\n\nDownloads use this session name plus a revision number:\n'..session.filename
-            ..'\n\nAfter saving, press OK here to continue. Cancel closes this session.'
-        local missingAttempts=0
-        while gma.gui.confirm('The Picker Plugin v'..panel.version..' - waiting for configuration',message) do
-            local packet,reason=panel.readPacket(session)
-            if packet then
-                local accepted,problem=accept(packet)
-                if accepted then
-                    panel.log('DECISION','Accepted from the browser: '..packet.mode..((packet.repairId or 0)>0 and ', Layout '..packet.repairId or ''))
-                    -- Consume exactly this validated session file before any show mutation.
-                    panel.consumeSession(session)
-                    panel.removeSessionHtml(session)
-                    return packet
+    -- Pauses the background checks while the question is open. Returns true to keep waiting.
+    local function askToKeepWaiting(session,message)
+        session.asking=true
+        local ok,keep=pcall(gma.gui.confirm,'The Picker Plugin v'..panel.version..' - still waiting',message)
+        session.asking=false
+        session.askAt=os.time()+reminderInterval
+        if not ok then error(keep,0) end
+        return keep
+    end
+    -- Why the wait must stop without asking, or nil.
+    local function endedReason(session)
+        if ThePickerPluginActive~=panel then return 'The plugin was stopped or started again.' end
+        if session.cancelled then return 'Cancelled while waiting for the browser.' end
+        if gma.show.getvar('TPPW_DRAFT_ID')~=session.draftId then return 'Another show was loaded while waiting for the browser.' end
+    end
+    -- Looks for the configuration in the background, so the show can be used and saved meanwhile.
+    local function waitForPacket(session,accept)
+        while true do
+            local ended=endedReason(session)
+            if ended then return nil,ended end
+            session.checkedAt=os.time()
+            if not session.asking then
+                local packet,reason=panel.readPacket(session)
+                if packet then
+                    -- Running the plugin again must not offer to cancel what is already being applied.
+                    session.asking=true
+                    local accepted,problem=accept(packet)
+                    session.asking=false
+                    if accepted then return packet end
+                    reason=problem
                 end
-                reason=problem
-            elseif reason:find('not found',1,true) then
-                missingAttempts=missingAttempts+1
-                if missingAttempts==2 then
-                    local folder=gma.textinput('Custom Downloads folder (blank = standard)',gma.user.getvar('TPPW_DOWNLOADS') or '')
-                    if folder and folder~='' then gma.user.setvar('TPPW_DOWNLOADS',folder) end
+                if reason then
+                    for path,source in pairs(session.contents) do session.rejected[path]=source end
+                    panel.log('ERROR',reason)
+                    if not askToKeepWaiting(session,reason..'\n\nPress OK to keep waiting: correct it in the page and save again.\nCancel closes this session.') then
+                        session.cancelled=true
+                    end
+                elseif os.time()>=session.askAt then
+                    if not askToKeepWaiting(session,'Are you still there? The setup page is open and nothing has been saved yet.'
+                        ..'\n\nPress OK to keep working on it. Cancel closes this session.'
+                        ..'\n\nIf you already saved, the file was not found. Run the plugin again to choose the Downloads folder.') then
+                        session.cancelled=true
+                    end
+                    session.resumed=session.resumed or 1
                 end
             end
-            panel.log('ERROR',reason)
-            message=reason..'\n\nExpected filename:\n'..session.filename..'\n\nPress OK to check again, or Cancel to stop.'
+            gma.sleep(checkInterval)
         end
-        panel.log('DECISION','Cancelled while waiting for the browser.')
-        -- Cancellation invalidates this unique session; unrelated files are untouched.
-        if panel.readPacket(session) then panel.consumeSession(session) end
+    end
+    -- Shows a page and waits until accept(packet) takes a saved configuration. Returns that packet, or nil when
+    -- the session ends first. accept returns true, or nil and the reason to keep waiting.
+    local function converse(session,accept)
+        panel.activeSession=session
+        session.askAt=os.time()+reminderInterval
+        if panel.tryOpenBrowser(session.htmlPath) then
+            gma.feedback('The Picker Plugin: waiting for the setup page in the background. Run the plugin again to reopen the page or cancel.')
+        else gma.gui.msgbox('The Picker Plugin','Open this local HTML in Chrome or Edge:\n'..session.htmlPath) end
+        panel.waiting=session
+        local ok,packet,ended=pcall(waitForPacket,session,accept)
+        panel.waiting=nil
+        if not ok then error(packet,0) end
+        if packet then
+            panel.log('DECISION','Accepted from the browser: '..packet.mode..((packet.repairId or 0)>0 and ', Layout '..packet.repairId or ''))
+            -- Consume exactly this validated session file before any show mutation.
+            panel.consumeSession(session)
+        else
+            panel.log('DECISION',ended)
+            gma.feedback('The Picker Plugin: '..ended)
+            -- Ending invalidates this unique session; unrelated files are untouched.
+            if panel.readPacket(session) then panel.consumeSession(session) end
+        end
         panel.removeSessionHtml(session)
-        return nil
+        return packet
+    end
+    -- Running the plugin again while it waits. Returns false when nothing is waiting any more, which happens if
+    -- MA2 dropped the background plugin without calling its cleanup.
+    function panel.resumeWaiting()
+        local session=panel.waiting
+        if not session or not session.asking and os.time()-session.checkedAt>10 then return false end
+        if session.asking then return true end
+        if not askToKeepWaiting(session,'The setup page is still open and grandMA2 is waiting for it.'
+            ..'\n\nPress OK to open the page again and keep waiting. Cancel closes this session.') then
+            session.cancelled=true
+            return true
+        end
+        -- The first time only reopens the page; if that did not help, the file may be in another folder.
+        session.resumed=(session.resumed or 0)+1
+        if session.resumed>1 then
+            local folder=gma.textinput('Custom Downloads folder (blank = standard)',gma.user.getvar('TPPW_DOWNLOADS') or '')
+            if folder then gma.user.setvar('TPPW_DOWNLOADS',folder) end
+        end
+        panel.tryOpenBrowser(session.htmlPath)
+        return true
     end
     function panel.askReview(review)
-        return converse(panel.exportSession(review),'Choose what to do with each object and press Apply choices.',function() return true end)
+        return converse(panel.exportSession(review),function() return true end)
     end
     local function acceptPicker(packet)
+        -- The show stayed editable while the page was open.
+        panel.refreshInventory()
         if packet.mode=='delete' or packet.mode=='check' then return true end
         panel.groups,panel.executor=packet.groups,packet.executor
         panel.presets=packet.presets or panel.presets
@@ -6583,9 +6657,22 @@ sessionWatch.initialize();
         panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing,fadeScope=packet.fadeScope} or nil
         local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
         if ready then return true end
-        return nil,'The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'
+        return nil,'The settings cannot be applied:\n'..tostring(problem)
+    end
+    local function confirmStart()
+        return gma.gui.confirm('The Picker Plugin v'..panel.version,'The setup page will open in your browser. There you create, edit, repair, check or delete a color picker.'
+            ..'\n\n1. Choose your settings in the page and save.'
+            ..'\n2. Come back here. The plugin finds the saved file by itself in a few seconds.'
+            ..'\n3. Check the summary and confirm. No picker is built or deleted before that.'
+            ..'\n\nYou can keep using and saving the show while the page is open. If nothing is saved in '..math.floor(reminderInterval/60)..' minutes, the plugin asks whether you are still there.'
+            ..'\nTo reopen the page or cancel, run the plugin again.'
+            ..'\n\nPress OK to open the page. It can take a few seconds.')
     end
     function panel.openWeb()
+        if not confirmStart() then
+            panel.log('DECISION','Cancelled before opening the setup page.')
+            return
+        end
         panel.resetPalette();panel.loadSettings();panel.refreshInventory()
         panel.forgetShowData();panel.copyRecordsToShow();panel.restoreFadeVariables()
         panel.saveSettings=saveWebSettings
@@ -6593,7 +6680,7 @@ sessionWatch.initialize();
             gma.cmd('Select Layout '..panel.lastPickerId)
             gma.gui.msgbox('The Picker Plugin',panel.status)
         end
-        local packet=converse(panel.exportSession(),'Choose your settings and press Save.',acceptPicker)
+        local packet=converse(panel.exportSession(),acceptPicker)
         if not packet then return end
         if packet.mode=='check' then panel.checkPicker(packet.repairId)
         elseif packet.mode=='delete' then
@@ -6874,22 +6961,28 @@ end
 installModules()
 
 local function start()
-    if ThePickerPluginActive then
-        panel.inform('ERROR','A configuration session is already open. Finish or cancel it first.')
+    -- The active copy is shared by every loaded copy of this plugin; loading a show or importing the plugin creates a new one.
+    local active=ThePickerPluginActive
+    if active==panel and panel.resumeWaiting() then return end
+    -- A copy that only waits for its page gives way to this one: it notices and closes its session.
+    if active and not (type(active)=='table' and active.waiting) then
+        panel.inform('ERROR','The plugin is already running. Wait until it finishes.')
         return
     end
-    ThePickerPluginActive=true
+    ThePickerPluginActive=panel
     gma.feedback('The Picker Plugin v'..panel.version..' - '..(panel.repository:gsub('^https?://','')))
     panel.startLog()
     local ok,reason=pcall(panel.openWeb)
-    ThePickerPluginActive=false
-    -- Whatever ended the session (OK, Cancel or an error), its page and marker file must not outlive it.
+    if ThePickerPluginActive==panel then ThePickerPluginActive=false end
+    -- Whatever ended the session (a saved page, Cancel or an error), its page and marker file must not outlive it.
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
     if not ok then panel.inform('ERROR',tostring(reason)) end
 end
 
 return start, function()
-    if ThePickerPluginActive then panel.log('ERROR','The plugin was stopped before it finished.') end
-    ThePickerPluginActive=false
+    if ThePickerPluginActive==panel then
+        panel.log('ERROR','The plugin was stopped before it finished.')
+        ThePickerPluginActive=false
+    end
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
 end

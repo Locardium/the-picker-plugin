@@ -46,22 +46,28 @@ end
 installModules()
 
 local function start()
-    if ThePickerPluginActive then
-        panel.inform('ERROR','A configuration session is already open. Finish or cancel it first.')
+    -- The active copy is shared by every loaded copy of this plugin; loading a show or importing the plugin creates a new one.
+    local active=ThePickerPluginActive
+    if active==panel and panel.resumeWaiting() then return end
+    -- A copy that only waits for its page gives way to this one: it notices and closes its session.
+    if active and not (type(active)=='table' and active.waiting) then
+        panel.inform('ERROR','The plugin is already running. Wait until it finishes.')
         return
     end
-    ThePickerPluginActive=true
+    ThePickerPluginActive=panel
     gma.feedback('The Picker Plugin v'..panel.version..' - '..(panel.repository:gsub('^https?://','')))
     panel.startLog()
     local ok,reason=pcall(panel.openWeb)
-    ThePickerPluginActive=false
-    -- Whatever ended the session (OK, Cancel or an error), its page and marker file must not outlive it.
+    if ThePickerPluginActive==panel then ThePickerPluginActive=false end
+    -- Whatever ended the session (a saved page, Cancel or an error), its page and marker file must not outlive it.
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
     if not ok then panel.inform('ERROR',tostring(reason)) end
 end
 
 return start, function()
-    if ThePickerPluginActive then panel.log('ERROR','The plugin was stopped before it finished.') end
-    ThePickerPluginActive=false
+    if ThePickerPluginActive==panel then
+        panel.log('ERROR','The plugin was stopped before it finished.')
+        ThePickerPluginActive=false
+    end
     if panel.activeSession then pcall(panel.removeSessionHtml,panel.activeSession);panel.activeSession=nil end
 end

@@ -323,10 +323,10 @@ function packet() {
 
 // What the page tells the user after downloading each kind of request.
 const savedMessages = {
-    delete: ['Deletion request saved', 'Deletion request downloaded. Return to MA2 and press OK to verify objects and review the final confirmation.'],
-    check: ['Check request saved', 'Check request downloaded. Return to MA2 and press OK to compare the objects.'],
-    fix: ['Choices saved', 'Choices downloaded. Return to MA2 and press OK to apply them.'],
-    default: ['Configuration saved', 'Download requested. Return to MA2 and press OK. Standard Downloads is checked automatically.'],
+    delete: ['Deletion request saved', 'Deletion request downloaded. MA2 verifies the objects and asks for a final confirmation.'],
+    check: ['Check request saved', 'Check request downloaded. MA2 compares the objects now.'],
+    fix: ['Choices saved', 'Choices downloaded. MA2 applies them now.'],
+    default: ['Configuration saved', 'Download requested. MA2 finds it in a few seconds and asks for a final confirmation.'],
 };
 
 // createRequest builds and validates the packet; it throws the message to show.

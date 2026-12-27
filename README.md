@@ -36,7 +36,7 @@ Copying new files does not reload a plugin: import the XML again after updating.
 
 ## Use
 
-1. **Run the plugin.** It reads your groups and Color presets and opens the wizard in your browser.
+1. **Run the plugin.** It explains what will happen; press **OK** and it reads your groups and Color presets and opens the wizard in your browser.
 2. **Destination.** Choose Create, Edit, Repair, Check & fix or Delete and the first executor. Repair, Check & fix and Delete skip the editing steps: a picker with a saved definition goes straight to Review, and one without it only asks for its original executor and groups.
 
    ![Destination](docs/screenshots/01-destination.png)
@@ -54,8 +54,12 @@ Copying new files does not reload a plugin: import the XML again after updating.
 
    ![Review](docs/screenshots/05-review.png)
 
-7. **Back in grandMA2, press OK.** The plugin finds the file (in your Downloads folder, or `importexport`), validates it strictly, asks for a final confirmation and builds the picker.
+7. **Go back to grandMA2.** The plugin finds the file by itself in a few seconds (in your Downloads folder, or `importexport`), validates it strictly, asks for a final confirmation and builds the picker.
 8. Open the generated Layout and test it.
+
+While the page is open the plugin waits in the background, so you can keep using and saving the show. After 5 minutes without saving it asks whether you are still there: **OK** keeps waiting, **Cancel** closes the session. To cancel or reopen the page earlier, run the plugin again. Loading another show ends the session. Groups and presets created after the page opened do not appear in it; cancel and run the plugin again to see them.
+
+If your browser saves to another folder, run the plugin twice while it waits: the second time it asks for that folder.
 
 ## Safety notes
 

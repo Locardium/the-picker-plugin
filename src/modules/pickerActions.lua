@@ -221,7 +221,13 @@ return {order=25, install=function(panel)
 
     function panel.run(repair)
         local config = panel.prepare(repair)
-        local mode = repair=='edit' and 'edit' or 'repair'
+        if config.allowExisting then
+            -- A review waits in the browser while the show stays usable, so it comes before the final confirmation:
+            -- nothing can change between that confirmation and the build, which clears the programmer.
+            local verified,problem = panel.resolveOwnership(config.layout,repair=='edit' and 'edit' or 'repair')
+            config = panel.prepare(repair)
+            config.verifiedOwnership,config.ownershipProblem = verified,problem
+        end
         local names = {}
         for row, id in ipairs(panel.groups) do names[#names + 1] = panel.rows and panel.rows[row].name or panel.name('Group', id) end
         local addedNames,removedNames={},{}
@@ -244,7 +250,6 @@ return {order=25, install=function(panel)
         if not confirmed then return end
         gma.cmd('SelectDrive 1')
         if config.allowExisting then
-            config.verifiedOwnership,config.ownershipProblem=panel.resolveOwnership(config.layout,mode)
             if #(config.removed or {})>0 then
                 if not config.verifiedOwnership then
                     error('Groups cannot be removed from this picker. Nothing was changed.\n'..config.ownershipProblem,0)
