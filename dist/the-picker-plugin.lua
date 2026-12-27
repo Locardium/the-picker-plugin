@@ -1,4 +1,4 @@
--- The Picker Plugin v1.0.0 - https://github.com/Locardium/the-picker-plugin
+-- The Picker Plugin v1.1.0 - https://github.com/Locardium/the-picker-plugin
 -- (c) 2026 Locardium - MIT + Commons Clause (see LICENSE).
 -- Licensed under MIT with the Commons Clause: may not be sold. Full text: https://github.com/Locardium/the-picker-plugin/blob/main/LICENSE
 --
@@ -486,13 +486,63 @@ local function createMacro(id, name, commands, color)
         .. ' /g=' .. color[2] .. ' /b=' .. color[3])
 end
 
--- Reads an existing picker layout so Edit and Repair can reuse its objects.
-local function readExistingLayout(id)
-    if not handle('Layout ' .. id) then error('Layout ' .. id .. ' does not exist.') end
-    local layoutName = gma.show.getobj.label(handle('Layout ' .. id))
-    if layoutName ~= 'Color Picker' then
-        error('Repair only accepts a layout named Color Picker.')
+-- Minimum plugin version each picker needs. It is saved with the picker, so an older plugin can refuse a picker
+-- it would misread instead of damaging it. v1.0.0 does not know about this and cannot be warned.
+--
+-- When a change alters what a picker saves, decide which case it is:
+--   Older versions ignore it and lose nothing, even if they edit the picker: add nothing.
+--   Older versions would misread it, reject it or drop it when editing: add an entry that is true only for the
+--   pickers that use it, with the version that introduces it.
+--   Every new picker is affected (macros, ranges, ownership record): raise the first entry.
+-- Never change where the version is saved: " REQ=x.y.z" in the Info of the row macros, which starts with
+-- "TPPW<number> L=<layout> ". Every version since 1.1.0 looks for it there.
+local compatibility = {
+    installed=nil, -- set by picker.lua
+    features={
+        {name='Picker format', since='1.1.0', usedBy=function() return true end},
+        {name='Always instant rows', since='1.1.0', usedBy=function(config)
+            for _,row in ipairs(config.rows or {}) do if row.timing=='instant' then return true end end
+            return false
+        end},
+        {name='Whole show fade buttons', since='1.1.0', usedBy=function(config) return config.fadeScope=='show' end},
+    },
+}
+
+local function isNewer(version,other)
+    local major,minor,patch=version:match('^(%d+)%.(%d+)%.(%d+)$')
+    local otherMajor,otherMinor,otherPatch=other:match('^(%d+)%.(%d+)%.(%d+)$')
+    if major~=otherMajor then return tonumber(major)>tonumber(otherMajor) end
+    if minor~=otherMinor then return tonumber(minor)>tonumber(otherMinor) end
+    return tonumber(patch)>tonumber(otherPatch)
+end
+
+function compatibility.requiredBy(config)
+    local required=compatibility.features[1].since
+    for _,feature in ipairs(compatibility.features) do
+        if feature.usedBy(config) and isNewer(feature.since,required) then required=feature.since end
     end
+    return required
+end
+
+-- Version a picker needs when it is newer than this plugin, or nil. layoutXml is the exported layout.
+function compatibility.missingVersion(id,layoutXml)
+    local newest
+    for macro in layoutXml:gmatch('<No>13</No>%s*<No>1</No>%s*<No>(%d+)</No>') do
+        local object=handle('Macro 1.'..macro)
+        local info=tostring(object and gma.show.property.get(object,'Info') or '')
+        local required=info:match('^TPPW%d+ L='..id..' ') and info:match(' REQ=(%d+%.%d+%.%d+)')
+        if required and isNewer(required,newest or compatibility.installed) then newest=required end
+    end
+    return newest
+end
+
+function compatibility.explain(id,required)
+    return 'Layout '..id..' was made with a newer version of The Picker Plugin. It needs v'..required..' or newer and this is v'
+        ..compatibility.installed..'. Update the plugin to use it here. The picker was not changed.'
+end
+
+-- Reads an existing picker layout so Edit and Repair can reuse its objects.
+local function exportLayoutXml(id)
     local filename = 'the-picker-plugin-repair-audit-' .. id .. '.xml'
     gma.cmd('SelectDrive 1')
     gma.cmd('Export Layout ' .. id .. ' ' .. quote(filename) .. ' /o /p=' .. quote(gma.show.getvar('PATH') .. '/importexport'))
@@ -502,6 +552,18 @@ local function readExistingLayout(id)
     if not file then error('Cannot read exported layout for repair.') end
     local data = file:read('*a'); file:close()
     os.remove(auditPath)
+    return data
+end
+
+local function readExistingLayout(id)
+    if not handle('Layout ' .. id) then error('Layout ' .. id .. ' does not exist.') end
+    local layoutName = gma.show.getobj.label(handle('Layout ' .. id))
+    if layoutName ~= 'Color Picker' then
+        error('Repair only accepts a layout named Color Picker.')
+    end
+    local data = exportLayoutXml(id)
+    local required = compatibility.missingVersion(id, data)
+    if required then error(compatibility.explain(id, required), 0) end
     local macros, images = {}, {}
     for element in data:gmatch('<LayoutCObject[%s>].-</LayoutCObject>') do
         local macro = element:match('<CObject[^>]*>%s*<No>13</No>%s*<No>1</No>%s*<No>(%d+)</No>')
@@ -623,7 +685,7 @@ local function buildPicker(config)
         if config.writeDefinition then text=text..' C='..count end
         if row then
             local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
-            text=text..' G='..config.groups[row]..' E='..executor
+            text=text..' REQ='..compatibility.requiredBy(config)..' G='..config.groups[row]..' E='..executor
             if config.writeDefinition then
                 local settings=config.rows[row]
                 local cue=config.cues and config.cues[row][column] or column
@@ -771,7 +833,8 @@ local function buildPicker(config)
 end
 
 
-local panel = {modules={}, maxGroups=8, macroCount=80, marker='ThePickerPlugin:v1', version='1.0.0', repository='https://github.com/Locardium/the-picker-plugin'}
+local panel = {modules={}, maxGroups=8, macroCount=80, marker='ThePickerPlugin:v1', version='1.1.0', repository='https://github.com/Locardium/the-picker-plugin'}
+compatibility.installed = panel.version
 
 -- Module contract: a file in modules/ returns {order=<unique number>, install=function(panel) ... end}.
 -- install() attaches the module's functions to the shared panel table. Lower order installs first.
@@ -2573,7 +2636,7 @@ return {order=30,install=function(panel)
     local checkInterval=1 -- seconds between looks at the Downloads folder
     local reminderInterval=300 -- seconds without a saved configuration before asking whether to keep waiting
     local htmlTemplate=[====[<!doctype html>
-<!-- ThePickerPlugin configurator v1.0.0 -->
+<!-- ThePickerPlugin configurator v1.1.0 -->
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -4191,7 +4254,7 @@ ol {
 <div class="app">
     <header class="app-header">
         <h1>The Picker Plugin <span class="title-sub">/ Setup</span></h1>
-        <span class="badge">grandMA2 &middot; v1.0.0</span>
+        <span class="badge">grandMA2 &middot; v1.1.0</span>
     </header>
     <nav class="steps" aria-label="Setup steps">
         <p class="steps-title">Configuration</p>
@@ -5380,6 +5443,15 @@ function deletionSummary() {
         ];
     }
 
+    // Pickers that a newer plugin made are left out of every list, so say why they are missing.
+    function newerPickersNote() {
+        const pickers = session.newerPickers || [];
+        if (!pickers.length) return null;
+        return h('p', {class: 'note', role: 'status'},
+            pickers.map(picker => `Layout ${picker.id} needs The Picker Plugin v${picker.version} or newer.`).join(' ')
+            + ' Update the plugin to edit, repair, check or delete it here.');
+    }
+
     function render(container) {
         if (unavailable(state.mode)) state.mode = 'create';
         container.append(
@@ -5395,6 +5467,7 @@ function deletionSummary() {
             h('span', {class: 'mode-text'}, h('span', {class: 'mode-title'}, mode.title),
                 h('span', {class: 'mode-subtitle'}, unavailable(mode.id) || mode.subtitle)),
             h('span', {class: 'radio-dot'})))),
+            newerPickersNote() || '',
             h('div', {class: 'panel'}, state.mode === 'create'
                 ? h('div', {class: 'fields'}, executorField('One executor per group: faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Missing pages are created; existing pages are kept.'))
                 : state.mode === 'delete' ? deleteFields() : state.mode === 'check' ? checkFields() : existingFields()));
@@ -6367,6 +6440,13 @@ sessionWatch.initialize();
         end
         return '['..table.concat(list,',')..']'
     end
+    local function newerPickersJson()
+        local list={}
+        for index,picker in ipairs(panel.newerPickers or {}) do
+            list[index]='{"id":'..picker.id..',"version":'..panel.jsonString(picker.version)..'}'
+        end
+        return '['..table.concat(list,',')..']'
+    end
     local function numbers(values)
         local list={}
         for _,value in ipairs(values) do list[#list+1]=tostring(value) end
@@ -6505,6 +6585,7 @@ sessionWatch.initialize();
         else
             data=data..',"directory":'..panel.jsonString(directory)..',"groups":'..listObjects('Group',panel.availableGroups)
                 ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
+                ..',"newerPickers":'..newerPickersJson()
                 ..',"deletableLayouts":'..panel.deletableLayoutsJson()
                 ..',"colors":'..panel.colorsJson()..',"definitions":'..panel.definitionsJson()..',"selected":'..numbers(panel.groups)
                 ..',"wheels":'..panel.groupWheelsJson()
@@ -6649,6 +6730,9 @@ sessionWatch.initialize();
     local function acceptPicker(packet)
         -- The show stayed editable while the page was open.
         panel.refreshInventory()
+        for _,picker in ipairs(panel.newerPickers or {}) do
+            if packet.mode~='create' and picker.id==packet.repairId then return nil,compatibility.explain(picker.id,picker.version) end
+        end
         if packet.mode=='delete' or packet.mode=='check' then return true end
         panel.groups,panel.executor=packet.groups,packet.executor
         panel.presets=packet.presets or panel.presets
@@ -6912,10 +6996,17 @@ return {order=10, install=function(panel)
         panel.availableGroups = panel.discover('Group')
         panel.availablePresets = panel.discover('Preset 4')
         panel.repairLayouts = {}
+        -- Pickers this version must not touch, with the version each one needs.
+        panel.newerPickers = {}
         for _, id in ipairs(panel.discover('Layout')) do
             local name = panel.name('Layout', id)
             if name == 'Color Picker' then
-                panel.repairLayouts[#panel.repairLayouts + 1] = id
+                -- A layout that cannot be exported stays listed, so the operation that needs it reports why.
+                local read, required = pcall(function() return compatibility.missingVersion(id, exportLayoutXml(id)) end)
+                if read and required then
+                    panel.newerPickers[#panel.newerPickers + 1] = {id=id, version=required}
+                    panel.log('ERROR', compatibility.explain(id, required))
+                else panel.repairLayouts[#panel.repairLayouts + 1] = id end
             end
         end
         if panel.repairId == 0 and #panel.repairLayouts == 1 then panel.repairId = panel.repairLayouts[1] end

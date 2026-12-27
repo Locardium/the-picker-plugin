@@ -71,6 +71,7 @@ If your browser saves to another folder, run the plugin twice while it waits: th
 
 - The ownership record is kept in `importexport` and also inside the show, in one macro per picker named `Picker <layout> data - keep`, so another computer only needs the show. Pressing that macro does nothing; do not delete or edit it, and leave it in slots 5000-9999. **Delete** removes it with the picker. The first run there takes about ten seconds longer while the data is read. For a picker made with an older version, run this version once on the computer that created it and save the show. If the copy in the show is incomplete, it is not used and nothing is deleted.
 - Use the layout buttons, not the executors: they are what lights up the active color. If two people press the picker at the same instant from two stations, MA2 can reject one button update; the color still changes and the next press on that row corrects the button.
+- A picker made with a newer version of the plugin that this one cannot handle safely is not listed. The page and the log name the version it needs; update the plugin to use it.
 - Pickers that were not created by this plugin can be repaired but not edited or deleted automatically.
 - The configuration file is treated as data and never executed.
 - Errors and decisions are kept in `importexport/the-picker-plugin.log`, on the PC that runs the plugin. It includes the show name, the host name and the names of your groups, so read it before sharing it. At 1 MB it is renamed to `the-picker-plugin-old.log` and a new one starts.
@@ -92,6 +93,19 @@ src/
 - Lua modules in `src/modules/` return `{order=N, install=function(panel) ... end}`. Dropping a file in is enough; the build checks the contract and order numbers.
 - Wizard steps in `src/web/steps/` start with `// order: N` and call `registerStep({...})`.
 - The wizard keeps all of its state in one object, so the page can be rebuilt step by step without losing input.
+
+## Compatibility between versions
+
+Each picker saves the minimum plugin version it needs, worked out from the features it uses. An older plugin leaves such a picker alone and asks to update. This works from v1.1.0 on: v1.0.0 does not read that version, so do not use it on pickers made with a later one.
+
+Check every new feature against `src/shared/compatibility.lua` before releasing it:
+
+1. Does it change what a picker saves in the show (macro Info, objects, ownership record)? If not, nothing to do.
+2. Could the previous version edit, repair, check and delete a picker that uses it without misreading or losing anything? If so, nothing to do.
+3. Otherwise add an entry with the version that introduces it and a `usedBy` test, so only the pickers that use the feature need the update.
+4. If every new picker is affected, raise `since` in the first entry, *Picker format*.
+
+New versions must keep opening pickers from older ones. The place where the version is saved (` REQ=x.y.z` in the Info of the row macros) must never change. The build fails if an entry asks for a version newer than `src/version.txt`.
 
 ## Build
 

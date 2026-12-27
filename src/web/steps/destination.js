@@ -136,6 +136,15 @@ function deletionSummary() {
         ];
     }
 
+    // Pickers that a newer plugin made are left out of every list, so say why they are missing.
+    function newerPickersNote() {
+        const pickers = session.newerPickers || [];
+        if (!pickers.length) return null;
+        return h('p', {class: 'note', role: 'status'},
+            pickers.map(picker => `Layout ${picker.id} needs The Picker Plugin v${picker.version} or newer.`).join(' ')
+            + ' Update the plugin to edit, repair, check or delete it here.');
+    }
+
     function render(container) {
         if (unavailable(state.mode)) state.mode = 'create';
         container.append(
@@ -151,6 +160,7 @@ function deletionSummary() {
             h('span', {class: 'mode-text'}, h('span', {class: 'mode-title'}, mode.title),
                 h('span', {class: 'mode-subtitle'}, unavailable(mode.id) || mode.subtitle)),
             h('span', {class: 'radio-dot'})))),
+            newerPickersNote() || '',
             h('div', {class: 'panel'}, state.mode === 'create'
                 ? h('div', {class: 'fields'}, executorField('One executor per group: faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Missing pages are created; existing pages are kept.'))
                 : state.mode === 'delete' ? deleteFields() : state.mode === 'check' ? checkFields() : existingFields()));

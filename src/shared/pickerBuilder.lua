@@ -54,7 +54,7 @@ local function buildPicker(config)
         if config.writeDefinition then text=text..' C='..count end
         if row then
             local executor=config.executors and config.executors[row] or (config.page..'.'..(config.button+row-1))
-            text=text..' G='..config.groups[row]..' E='..executor
+            text=text..' REQ='..compatibility.requiredBy(config)..' G='..config.groups[row]..' E='..executor
             if config.writeDefinition then
                 local settings=config.rows[row]
                 local cue=config.cues and config.cues[row][column] or column

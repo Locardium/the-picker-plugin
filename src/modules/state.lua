@@ -84,10 +84,17 @@ return {order=10, install=function(panel)
         panel.availableGroups = panel.discover('Group')
         panel.availablePresets = panel.discover('Preset 4')
         panel.repairLayouts = {}
+        -- Pickers this version must not touch, with the version each one needs.
+        panel.newerPickers = {}
         for _, id in ipairs(panel.discover('Layout')) do
             local name = panel.name('Layout', id)
             if name == 'Color Picker' then
-                panel.repairLayouts[#panel.repairLayouts + 1] = id
+                -- A layout that cannot be exported stays listed, so the operation that needs it reports why.
+                local read, required = pcall(function() return compatibility.missingVersion(id, exportLayoutXml(id)) end)
+                if read and required then
+                    panel.newerPickers[#panel.newerPickers + 1] = {id=id, version=required}
+                    panel.log('ERROR', compatibility.explain(id, required))
+                else panel.repairLayouts[#panel.repairLayouts + 1] = id end
             end
         end
         if panel.repairId == 0 and #panel.repairLayouts == 1 then panel.repairId = panel.repairLayouts[1] end

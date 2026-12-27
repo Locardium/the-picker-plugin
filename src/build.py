@@ -187,7 +187,17 @@ def buildPreview(fixture):
     print(f'built {output} ({output.stat().st_size} bytes)')
 
 
+def checkCompatibility():
+    installed = tuple(map(int, readVersion().split('.')))
+    for since in re.findall(r"since='([^']*)'", read(source / 'shared' / 'compatibility.lua')):
+        if not re.fullmatch(r'\d+\.\d+\.\d+', since):
+            fail(f'shared/compatibility.lua has an invalid version "{since}"')
+        if tuple(map(int, since.split('.'))) > installed:
+            fail(f'shared/compatibility.lua needs v{since}, newer than src/version.txt: new pickers would be refused')
+
+
 def buildLua():
+    checkCompatibility()
     html = buildHtml()
     modules = []
     for name, text in discoverModules():

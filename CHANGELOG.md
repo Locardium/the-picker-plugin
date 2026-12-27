@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - When the remembered settings come from another show, or from this one before Save As, the wizard asks whether to **continue with them** or **start from scratch**. Pickers already in the show are kept either way.
 - **Pickers travel with the show**: the ownership record is also kept inside the show (compressed, in one macro per picker named `Picker <layout> data - keep`), so Delete, Check & fix and removing groups work on another computer without copying files. Existing pickers are copied into the show the first time the plugin runs on the computer that has their file; save the show afterwards.
 - Edit is no longer blocked when the show variable with the color time did not load on this computer; opening the plugin restores it.
+- **Minimum version per picker**: each picker saves the oldest plugin version that can handle it. From this version on, the plugin leaves alone a picker that needs a newer one and tells you to update.
 - **Log file**: every session, error and decision is written to `importexport/the-picker-plugin.log` on the PC that runs the plugin.
 
 ### Changed

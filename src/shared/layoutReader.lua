@@ -1,11 +1,6 @@
 -- order: 50
 -- Reads an existing picker layout so Edit and Repair can reuse its objects.
-local function readExistingLayout(id)
-    if not handle('Layout ' .. id) then error('Layout ' .. id .. ' does not exist.') end
-    local layoutName = gma.show.getobj.label(handle('Layout ' .. id))
-    if layoutName ~= 'Color Picker' then
-        error('Repair only accepts a layout named Color Picker.')
-    end
+local function exportLayoutXml(id)
     local filename = 'the-picker-plugin-repair-audit-' .. id .. '.xml'
     gma.cmd('SelectDrive 1')
     gma.cmd('Export Layout ' .. id .. ' ' .. quote(filename) .. ' /o /p=' .. quote(gma.show.getvar('PATH') .. '/importexport'))
@@ -15,6 +10,18 @@ local function readExistingLayout(id)
     if not file then error('Cannot read exported layout for repair.') end
     local data = file:read('*a'); file:close()
     os.remove(auditPath)
+    return data
+end
+
+local function readExistingLayout(id)
+    if not handle('Layout ' .. id) then error('Layout ' .. id .. ' does not exist.') end
+    local layoutName = gma.show.getobj.label(handle('Layout ' .. id))
+    if layoutName ~= 'Color Picker' then
+        error('Repair only accepts a layout named Color Picker.')
+    end
+    local data = exportLayoutXml(id)
+    local required = compatibility.missingVersion(id, data)
+    if required then error(compatibility.explain(id, required), 0) end
     local macros, images = {}, {}
     for element in data:gmatch('<LayoutCObject[%s>].-</LayoutCObject>') do
         local macro = element:match('<CObject[^>]*>%s*<No>13</No>%s*<No>1</No>%s*<No>(%d+)</No>')

@@ -12,6 +12,7 @@
 -- @build:shared
 
 local panel = {modules={}, maxGroups=8, macroCount=80, marker='ThePickerPlugin:v1', version='@build:version', repository='@build:repo'}
+compatibility.installed = panel.version
 
 -- Module contract: a file in modules/ returns {order=<unique number>, install=function(panel) ... end}.
 -- install() attaches the module's functions to the shared panel table. Lower order installs first.

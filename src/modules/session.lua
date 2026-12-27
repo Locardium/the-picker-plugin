@@ -26,6 +26,13 @@ return {order=30,install=function(panel)
         end
         return '['..table.concat(list,',')..']'
     end
+    local function newerPickersJson()
+        local list={}
+        for index,picker in ipairs(panel.newerPickers or {}) do
+            list[index]='{"id":'..picker.id..',"version":'..panel.jsonString(picker.version)..'}'
+        end
+        return '['..table.concat(list,',')..']'
+    end
     local function numbers(values)
         local list={}
         for _,value in ipairs(values) do list[#list+1]=tostring(value) end
@@ -164,6 +171,7 @@ return {order=30,install=function(panel)
         else
             data=data..',"directory":'..panel.jsonString(directory)..',"groups":'..listObjects('Group',panel.availableGroups)
                 ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
+                ..',"newerPickers":'..newerPickersJson()
                 ..',"deletableLayouts":'..panel.deletableLayoutsJson()
                 ..',"colors":'..panel.colorsJson()..',"definitions":'..panel.definitionsJson()..',"selected":'..numbers(panel.groups)
                 ..',"wheels":'..panel.groupWheelsJson()
@@ -308,6 +316,9 @@ return {order=30,install=function(panel)
     local function acceptPicker(packet)
         -- The show stayed editable while the page was open.
         panel.refreshInventory()
+        for _,picker in ipairs(panel.newerPickers or {}) do
+            if packet.mode~='create' and picker.id==packet.repairId then return nil,compatibility.explain(picker.id,picker.version) end
+        end
         if packet.mode=='delete' or packet.mode=='check' then return true end
         panel.groups,panel.executor=packet.groups,packet.executor
         panel.presets=packet.presets or panel.presets
