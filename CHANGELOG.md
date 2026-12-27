@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Color wheel detection**: the wizard reads the fixture types of each group and suggests the wheel percentage of every color, by slot name and color. New rows of wheel-only fixtures start filled in; *Detect from fixture* does it for any other row, and a *Wheel slot* list picks a slot by name. Every value stays editable.
 - **Color change time** per group: *Follow fade buttons* or *Always instant*, for fixtures with a color wheel. Rows using a wheel value start as instant; existing pickers keep following the buttons until changed in Edit.
 - Layout option for what the fade buttons control: **Only colors** (the picker's Goto fade, as before) or **Whole show** (the Exec Time master, `SpecialMaster 2.3`, which times every executor). Pickers built before this option keep Only colors.
+- When the remembered settings come from another show, or from this one before Save As, the wizard asks whether to **continue with them** or **start from scratch**. Pickers already in the show are kept either way.
 - **Log file**: every session, error and decision is written to `importexport/the-picker-plugin.log` on the PC that runs the plugin.
 
 ### Changed

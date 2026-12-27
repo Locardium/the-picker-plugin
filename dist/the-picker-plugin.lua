@@ -3836,10 +3836,57 @@ ol {
 <dialog class="confirmation-dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message"><h2 id="confirm-title"></h2><div id="confirm-message"></div><div class="dialog-actions"><button id="cancel-confirm" type="button" autofocus>Cancel</button><button id="accept-confirm" type="button"></button></div></dialog>
 <dialog class="confirmation-dialog" id="ended-dialog" aria-labelledby="ended-title" aria-describedby="ended-message"><h2 id="ended-title">Session ended</h2><p id="ended-message">This setup page is no longer connected to grandMA2. Close this tab and run the plugin again to make changes.</p></dialog>
 <dialog class="confirmation-dialog" id="saved-dialog" aria-labelledby="saved-title" aria-describedby="saved-message"><h2 id="saved-title">Configuration saved</h2><p id="saved-message">You can close this page. Return to grandMA2, press OK and follow the steps there.</p><div class="dialog-actions"><button id="close-saved" class="primary" type="button" autofocus>Close</button></div></dialog>
+<dialog class="confirmation-dialog" id="carried-dialog" aria-labelledby="carried-title" aria-describedby="carried-message"><h2 id="carried-title">Use previous settings?</h2><p id="carried-message"></p><p>Pickers already in this show are kept either way.</p><div class="dialog-actions"><button id="discard-carried" type="button">Start from scratch</button><button id="keep-carried" class="primary" type="button" autofocus>Continue with them</button></div></dialog>
 <dialog class="confirmation-dialog" id="draft-dialog" aria-labelledby="draft-title" aria-describedby="draft-message"><h2 id="draft-title">Resume draft?</h2><p id="draft-message"></p><div class="dialog-actions"><button id="discard-draft" type="button">Start fresh</button><button id="resume-draft" class="primary" type="button" autofocus>Resume draft</button></div></dialog>
 <script id="session" type="application/json">__SESSION_DATA__</script>
 <script>
 'use strict';
+// Settings remembered from another show, or from this one before Save As: keep them or start clean.
+const carriedSettings = (() => {
+    const defaultExecutor = '1.101';
+    const storageKey = 'tppw-carried-answer';
+    // MA2 only stores these settings when a picker is built, so the answer is remembered here until then.
+    const question = () => JSON.stringify([session.showId, session.carriedFrom]);
+
+    function savedAnswer() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(storageKey));
+            return saved?.question === question() ? saved.answer : null;
+        } catch { return null; }
+    }
+
+    function remember(answer) {
+        try { localStorage.setItem(storageKey, JSON.stringify({question: question(), answer})); } catch {}
+    }
+
+    function discard() {
+        state.groups = [];
+        state.rows = new Map();
+        state.editGroup = null;
+        state.executor = defaultExecutor;
+        state.layoutId = session.layouts[0]?.id ?? 0;
+        renderStep();
+        refresh();
+    }
+
+    function ask() {
+        // carriedFrom is only sent when the saved settings do not belong to the open show.
+        if (typeof session.carriedFrom !== 'string') return;
+        const answer = savedAnswer();
+        if (answer === 'discard') discard();
+        if (answer) return;
+        const dialog = $('#carried-dialog');
+        const source = session.carriedFrom ? `"${session.carriedFrom}"` : 'an earlier session';
+        $('#carried-message').textContent = `The saved groups, row settings and executor come from ${source}, and the open show is "${session.showName}".`;
+        $('#keep-carried').onclick = () => { remember('keep'); dialog.close(); };
+        $('#discard-carried').onclick = () => { remember('discard'); discard(); dialog.close(); };
+        dialog.oncancel = event => event.preventDefault();
+        dialog.showModal();
+    }
+
+    return {ask};
+})();
+
 const columns = (() => {
     let draggingKey = null, pendingRemovalKey = null;
 
@@ -4220,7 +4267,7 @@ const draft = (() => {
             try { resume(); } catch (error) { message(error.message); }
         };
         $('#discard-draft').onclick = () => {
-            try { clear(); pending = null; $('#draft-dialog').close(); }
+            try { clear(); pending = null; $('#draft-dialog').close(); carriedSettings.ask(); }
             catch (error) { message(error.message); }
         };
         $('#draft-dialog').oncancel = event => event.preventDefault();
@@ -4239,7 +4286,7 @@ const draft = (() => {
         });
     }
 
-    return {initialize, schedule, clear, assertCurrent};
+    return {initialize, schedule, clear, assertCurrent, isPending: () => pending !== null};
 })();
 
 const layoutSettings = (() => {
@@ -5881,6 +5928,8 @@ else {
     renderStep();
     refresh();
     draft.initialize();
+    // A draft belongs to this show, so it is offered first.
+    if (!draft.isPending()) carriedSettings.ask();
 }
 sessionWatch.initialize();
 
@@ -6027,6 +6076,11 @@ sessionWatch.initialize();
             assert(stored==draftId,'Could not initialize the show draft identifier.')
         end
         local showId=directory..'/'..draftId..'/'..showName
+        -- Saved settings live in the user profile, so they also show up in other shows and after Save As.
+        -- carriedFrom names the show they come from; empty when an older version saved them without it.
+        panel.showKey=draftId..'/'..showName
+        local settingsShow=gma.user.getvar('TPPS_SHOW')
+        local carriedFrom=#panel.groups>0 and settingsShow~=panel.showKey and tostring(settingsShow or ''):gsub('^[^/]*/','') or nil
         local data='{"version":3,"session":'..panel.jsonString(token)..',"filename":'..panel.jsonString(session.filename)
             ..',"showId":'..panel.jsonString(showId)..',"showName":'..panel.jsonString(showName)
         if review then
@@ -6040,7 +6094,8 @@ sessionWatch.initialize();
                 ..',"wheels":'..panel.groupWheelsJson()
                 ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
                 ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
-                ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'
+                ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId
+                ..(carriedFrom and ',"carriedFrom":'..panel.jsonString(carriedFrom) or '')..'}'
         end
         -- Object labels are untrusted text, including sequences such as </script>.
         data=data:gsub('<','\\u003c'):gsub('>','\\u003e'):gsub('&','\\u0026')
@@ -6073,6 +6128,7 @@ sessionWatch.initialize();
         gma.user.setvar('TPPS_EXECUTOR',panel.executor)
         gma.user.setvar('TPPS_FADE',tostring(panel.fade))
         gma.user.setvar('TPPS_REPAIR',tostring(panel.repairId))
+        gma.user.setvar('TPPS_SHOW',panel.showKey)
         if panel.lastPickerId then gma.user.setvar('TPPS_RESULT',tostring(panel.lastPickerId)) end
         panel.saveRowSettings()
     end

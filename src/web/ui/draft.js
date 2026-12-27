@@ -155,7 +155,7 @@ const draft = (() => {
             try { resume(); } catch (error) { message(error.message); }
         };
         $('#discard-draft').onclick = () => {
-            try { clear(); pending = null; $('#draft-dialog').close(); }
+            try { clear(); pending = null; $('#draft-dialog').close(); carriedSettings.ask(); }
             catch (error) { message(error.message); }
         };
         $('#draft-dialog').oncancel = event => event.preventDefault();
@@ -174,5 +174,5 @@ const draft = (() => {
         });
     }
 
-    return {initialize, schedule, clear, assertCurrent};
+    return {initialize, schedule, clear, assertCurrent, isPending: () => pending !== null};
 })();

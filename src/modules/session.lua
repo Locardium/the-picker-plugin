@@ -141,6 +141,11 @@ return {order=30,install=function(panel)
             assert(stored==draftId,'Could not initialize the show draft identifier.')
         end
         local showId=directory..'/'..draftId..'/'..showName
+        -- Saved settings live in the user profile, so they also show up in other shows and after Save As.
+        -- carriedFrom names the show they come from; empty when an older version saved them without it.
+        panel.showKey=draftId..'/'..showName
+        local settingsShow=gma.user.getvar('TPPS_SHOW')
+        local carriedFrom=#panel.groups>0 and settingsShow~=panel.showKey and tostring(settingsShow or ''):gsub('^[^/]*/','') or nil
         local data='{"version":3,"session":'..panel.jsonString(token)..',"filename":'..panel.jsonString(session.filename)
             ..',"showId":'..panel.jsonString(showId)..',"showName":'..panel.jsonString(showName)
         if review then
@@ -154,7 +159,8 @@ return {order=30,install=function(panel)
                 ..',"wheels":'..panel.groupWheelsJson()
                 ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
                 ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
-                ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'
+                ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId
+                ..(carriedFrom and ',"carriedFrom":'..panel.jsonString(carriedFrom) or '')..'}'
         end
         -- Object labels are untrusted text, including sequences such as </script>.
         data=data:gsub('<','\\u003c'):gsub('>','\\u003e'):gsub('&','\\u0026')
@@ -187,6 +193,7 @@ return {order=30,install=function(panel)
         gma.user.setvar('TPPS_EXECUTOR',panel.executor)
         gma.user.setvar('TPPS_FADE',tostring(panel.fade))
         gma.user.setvar('TPPS_REPAIR',tostring(panel.repairId))
+        gma.user.setvar('TPPS_SHOW',panel.showKey)
         if panel.lastPickerId then gma.user.setvar('TPPS_RESULT',tostring(panel.lastPickerId)) end
         panel.saveRowSettings()
     end

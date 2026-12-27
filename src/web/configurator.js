@@ -381,5 +381,7 @@ else {
     renderStep();
     refresh();
     draft.initialize();
+    // A draft belongs to this show, so it is offered first.
+    if (!draft.isPending()) carriedSettings.ask();
 }
 sessionWatch.initialize();
