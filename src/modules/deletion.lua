@@ -45,6 +45,7 @@ return {order=26,install=function(panel)
         end)
         bar.stop()
         if not ok then error(result,0) end
+        panel.clearShowData(plan.layout)
         panel.inform('RESULT','Deleted '..result..' verified plugin objects from Layout '..plan.layout..'.\nGroups, fixtures, presets and pages were kept.')
         return true
     end

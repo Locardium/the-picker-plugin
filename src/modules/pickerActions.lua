@@ -265,7 +265,8 @@ return {order=25, install=function(panel)
         if panel.finishOwnership then
             local recorded,result=pcall(panel.finishOwnership,config)
             if not recorded then panel.warn('Ownership: '..tostring(result)) end
-            if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.' end
+            if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.'
+            elseif config.ownership.missingInShow then ownershipWarning=' Its data could not be kept in the show, so it can only be deleted from this computer.' end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
         panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning..timingWarning

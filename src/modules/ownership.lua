@@ -51,7 +51,9 @@ return {order=24,install=function(panel)
         return data
     end
 
-    local function parseOwnership(data,layout,owner)
+    -- insideShow: the show itself names this record, so the show identifier (a variable that may not have
+    -- loaded on this computer) is not needed to tell whose it is.
+    local function parseOwnership(data,layout,owner,insideShow)
         local format=data and #data<=maxBytes and data:match('^TPPWO([12])\n')
         assert(format,'Invalid ownership record.')
         local position=8
@@ -69,7 +71,7 @@ return {order=24,install=function(panel)
         -- Save As keeps the show's draft id and only changes its file name. The renamed show still holds
         -- these objects, and every one is compared with the record before anything is deleted.
         local recordedShow=read():match('^[^/]*')
-        assert(recordedShow==showIdentity():match('^[^/]*') and read()==tostring(layout),'Ownership record belongs to another picker or show.')
+        assert((insideShow or recordedShow==showIdentity():match('^[^/]*')) and read()==tostring(layout),'Ownership record belongs to another picker or show.')
         local count=tonumber(read())
         assert(count and count%1==0 and count>=1 and count<=1024,'Invalid ownership object count.')
         local records,seen={},{}
@@ -94,12 +96,26 @@ return {order=24,install=function(panel)
         return {layout=layout,owner=owner,records=records,kept=kept}
     end
 
+    -- The record lives in a local file and inside the show; either one is enough.
     function panel.readOwnership(layout)
         assert(type(layout)=='number' and layout%1==0 and layout>=1 and layout<=objectLimit,'Invalid picker layout.')
-        local owner=gma.show.getvar('TPPW_DELETE_'..layout)
+        -- Variables can be missing or come from another show, so the record inside the show decides.
+        local ownerInShow=panel.showDataOwner(layout)
+        local owner=ownerInShow or gma.show.getvar('TPPW_DELETE_'..layout)
         assert(owner,'This picker has no creation ownership record. Automatic deletion is blocked.')
-        local data=assert(readOwnerFile(owner),'The ownership record is missing. Automatic deletion is blocked.')
-        return parseOwnership(data,layout,owner)
+        local data=readOwnerFile(owner)
+        local valid,result=pcall(parseOwnership,data,layout,owner,ownerInShow~=nil)
+        if valid then return result end
+        local stored,reason=panel.readShowData(layout)
+        if stored then
+            local registry=parseOwnership(stored,layout,owner,true)
+            -- Unpacking takes several seconds, so this computer keeps a file for the next time.
+            local file=not data and io.open(ownerPath(owner),'wb')
+            if file then file:write(stored);file:close() end
+            return registry
+        end
+        if data then error(result,0) end
+        error('The ownership record is not on this computer. '..reason..' Automatic deletion is blocked.',0)
     end
 
     function panel.snapshotOwnedObject(address)
@@ -380,6 +396,32 @@ return {order=24,install=function(panel)
         gma.cmd('SetVar $TPPW_DELETE_'..registry.layout..' = '..quote(owner))
         assert(gma.show.getvar('TPPW_DELETE_'..registry.layout)==owner,'Could not save the ownership identifier.')
         registry.owner=owner
+        -- The file above already protects this computer, so a failure here only affects other ones.
+        local stored,problem=pcall(panel.saveShowData,registry.layout,owner,data)
+        registry.missingInShow=not stored
+        if not stored then
+            -- An older copy would be taken as the current record.
+            pcall(panel.clearShowData,registry.layout)
+            panel.warn('Layout '..registry.layout..' cannot be deleted from another computer: '..tostring(problem))
+        end
+    end
+
+    -- Pickers made before the show kept a copy only have the local file.
+    function panel.copyRecordsToShow()
+        for _,layout in ipairs(panel.repairLayouts) do
+            local readable,registry=false,nil
+            if not panel.hasShowData(layout) then readable,registry=pcall(panel.readOwnership,layout) end
+            if readable then
+                local stored,result=pcall(function()
+                    return panel.saveShowData(layout,registry.owner,recordText(registry,registry.owner))
+                end)
+                if stored then
+                    local text='The data of Layout '..layout..' was copied into '..result..'. Save the show to keep it.'
+                    panel.log('RESULT',text)
+                    gma.feedback('The Picker Plugin: '..text)
+                else panel.warn('The data of Layout '..layout..' could not be copied into the show: '..tostring(result)) end
+            end
+        end
     end
 
     function panel.deletableLayoutsJson()

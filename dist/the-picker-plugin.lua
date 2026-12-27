@@ -65,6 +65,305 @@ local function unhexString(value)
     return (value:gsub('%x%x',function(pair) return string.char(tonumber(pair,16)) end))
 end
 
+-- Packs MA2 object exports into base64 characters and unpacks them.
+-- MA2 runs about 100,000 Lua instructions per second, so nothing here loops over single characters: repeated
+-- lines are found line by line and the rest is left to string functions, which run at full speed.
+local compression = {}
+
+do
+    local alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    -- Control characters never appear in XML, so they can stand for something else.
+    local digits, wordBreak, manyEqual, someEqual = '\1', '\2', '\3', '\4'
+    local streamCount, longestCode, stretchWidth, damaged = 5, 15, 9, 'Compressed data is damaged.'
+
+    local function toBits(value, count)
+        local bits = {}
+        for position = count, 1, -1 do
+            bits[position] = value % 2 == 1 and '1' or '0'
+            value = math.floor(value / 2)
+        end
+        return table.concat(bits)
+    end
+
+    local function countSymbols(text)
+        local weights = {}
+        for symbol = 0, 255 do
+            local character = string.char(symbol)
+            if text:find(character, 1, true) then
+                local _, amount = text:gsub(character:match('%w') or '%' .. character, '')
+                weights[#weights + 1] = {symbol=symbol, weight=amount}
+            end
+        end
+        return weights
+    end
+
+    -- Huffman code length of every symbol, as symbols grouped by length.
+    local function groupByLength(weights)
+        while true do
+            local keys, nodes = {}, {}
+            for index, entry in ipairs(weights) do keys[index] = entry.weight * 256 + entry.symbol end
+            table.sort(keys)
+            for index, key in ipairs(keys) do nodes[index] = {weight=math.floor(key / 256), symbol=key % 256} end
+            local leaf, joined, leaves = 1, #nodes + 1, #nodes
+            local function lightest()
+                local fromLeaves = leaf <= leaves and (not nodes[joined] or nodes[leaf].weight <= nodes[joined].weight)
+                if fromLeaves then leaf = leaf + 1; return nodes[leaf - 1] end
+                joined = joined + 1
+                return nodes[joined - 1]
+            end
+            for _ = 2, leaves do
+                local first, second = lightest(), lightest()
+                local parent = {weight=first.weight + second.weight}
+                first.parent, second.parent = parent, parent
+                nodes[#nodes + 1] = parent
+            end
+            local groups, longest = {}, 0
+            for length = 1, longestCode do groups[length] = {} end
+            for index = #nodes, 1, -1 do
+                local node = nodes[index]
+                node.depth = node.parent and node.parent.depth + 1 or 0
+                if node.symbol then
+                    local length = math.max(node.depth, 1)
+                    longest = math.max(longest, length)
+                    if length <= longestCode then table.insert(groups[length], node.symbol) end
+                end
+            end
+            if longest <= longestCode then return groups end
+            for _, entry in ipairs(weights) do entry.weight = math.ceil(entry.weight / 2) end
+        end
+    end
+
+    -- Both sides rebuild the same codes from the groups alone.
+    local function eachCode(groups, use)
+        local code = 0
+        for length = 1, longestCode do
+            for _, symbol in ipairs(groups[length]) do
+                use(toBits(code, length), string.char(symbol))
+                code = code + 1
+            end
+            code = code * 2
+        end
+    end
+
+    local function encode(text)
+        local groups = groupByLength(countSymbols(text))
+        local header, codes = {toBits(#text, 24)}, {}
+        for length = 1, longestCode do header[#header + 1] = toBits(#groups[length], 9) end
+        for length = 1, longestCode do
+            for _, symbol in ipairs(groups[length]) do header[#header + 1] = toBits(symbol, 8) end
+        end
+        eachCode(groups, function(bits, character) codes[character] = bits end)
+        return table.concat(header) .. text:gsub('.', codes)
+    end
+
+    -- Returns the decoded text and where the next one starts.
+    local function decode(bits, position)
+        local function number(count)
+            local value = tonumber(bits:sub(position, position + count - 1), 2)
+            assert(value and position + count - 1 <= #bits, damaged)
+            position = position + count
+            return value
+        end
+        local size, groups, amounts = number(24), {}, {}
+        for length = 1, longestCode do amounts[length] = number(9) end
+        for length = 1, longestCode do
+            groups[length] = {}
+            for index = 1, amounts[length] do groups[length][index] = number(8) end
+        end
+        local characters = {}
+        eachCode(groups, function(code, character) characters[code] = character end)
+        -- Short stretches repeat constantly, so each one is worked out once with every character that fits in it.
+        local texts, sizes, widths = {}, {}, {}
+        local function readStretch(stretch)
+            local found, used, length = {}, 0, 1
+            while used + length <= #stretch do
+                local character = characters[stretch:sub(used + 1, used + length)]
+                if character then found[#found + 1] = character; used, length = used + length, 1
+                else length = length + 1 end
+            end
+            texts[stretch], sizes[stretch], widths[stretch] = table.concat(found), #found, used
+        end
+        local function readOne()
+            for length = 1, longestCode do
+                local character = characters[bits:sub(position, position + length - 1)]
+                if character then position = position + length; return character end
+            end
+            error(damaged, 0)
+        end
+        local parts, count, done, last = {}, 0, 0, stretchWidth - 1
+        local cut = string.sub
+        while done < size do
+            local stretch = cut(bits, position, position + last)
+            local amount = sizes[stretch]
+            if not amount then readStretch(stretch); amount = sizes[stretch] end
+            count = count + 1
+            if amount > 0 and done + amount <= size then
+                parts[count], position, done = texts[stretch], position + widths[stretch], done + amount
+            else
+                -- A code longer than the stretch, or the end of this text.
+                parts[count], done = readOne(), done + 1
+            end
+        end
+        return table.concat(parts), position
+    end
+
+    -- Splits the text into distinct lines and the order they are used in, with repeated blocks as copies.
+    local function readLines(text)
+        local ids, distinct, order = {}, {}, {}
+        for line in (text .. '\n'):gmatch('([^\n]*)\n') do
+            local id = ids[line]
+            if not id then id = #distinct + 1; ids[line], distinct[id] = id, line end
+            order[#order + 1] = id
+        end
+        return distinct, order
+    end
+
+    local function packOrder(order)
+        local steps, latest, position, seen, size = {}, {}, 1, 0, #order
+        while position <= size do
+            local id = order[position]
+            local start = latest[id * 1048576 + (order[position + 1] or 0)]
+            local length = 1
+            if start then
+                length = 2
+                while position + length <= size and order[start + length] == order[position + length] do length = length + 1 end
+                steps[#steps + 1] = 'c' .. length .. ',' .. (position - start)
+            elseif id > seen then steps[#steps + 1] = 'n'; seen = id
+            else steps[#steps + 1] = 'r' .. (seen - id) end
+            for index = position, position + length - 1 do
+                latest[order[index] * 1048576 + (order[index + 1] or 0)] = index
+            end
+            position = position + length
+        end
+        return table.concat(steps)
+    end
+
+    -- Lines that only differ in their numbers share a template; numbers are stored as the change since its last use.
+    local function packLines(distinct)
+        local ids, templates, uses, numbers, previous = {}, {}, {}, {}, {}
+        for _, line in ipairs(distinct) do
+            local template, amount = line:gsub('%d+', digits)
+            local id = ids[template]
+            if id then uses[#uses + 1] = 'r' .. (#templates - id)
+            else id = #templates + 1; ids[template], templates[id] = id, template; uses[#uses + 1] = 'n' end
+            if amount > 0 then
+                local before, current, index = previous[id], {}, 0
+                for number in line:gmatch('%d+') do
+                    index = index + 1
+                    current[index] = number
+                    local old = before and before[index]
+                    if old == number then numbers[#numbers + 1] = '='
+                    elseif old and #number < 9 and #old < 9 and not number:find('^0.') and not old:find('^0.') then
+                        local change = tonumber(number) - tonumber(old)
+                        numbers[#numbers + 1] = change > 0 and '+' .. change or tostring(change)
+                    else numbers[#numbers + 1] = ' ' .. number end
+                end
+                previous[id] = current
+            end
+        end
+        local changes = table.concat(numbers):gsub('========', manyEqual):gsub('===', someEqual)
+        return templates, table.concat(uses), changes
+    end
+
+    -- Words are written as one or two characters: their position in the word list.
+    local function packWords(text)
+        local codes, words, coded = {}, {}, {}
+        local function add(word)
+            local code = codes[word]
+            if not code then
+                local index = #words
+                words[index + 1] = word
+                code = index < 200 and string.char(index + 56)
+                    or string.char(math.floor((index - 200) / 256), (index - 200) % 256)
+                assert(index < 14536, 'The picker data has too many different words.')
+                codes[word] = code
+            end
+            coded[#coded + 1] = code
+        end
+        for word, separator in text:gmatch('(%w*)(%W*)') do
+            if word ~= '' then add(word) end
+            if separator ~= '' then add(separator) end
+        end
+        return table.concat(words, wordBreak), table.concat(coded)
+    end
+
+    function compression.pack(text)
+        assert(not text:find('[\1-\8]'), 'The picker data has unexpected control characters.')
+        local distinct, order = readLines(text)
+        local templates, uses, numbers = packLines(distinct)
+        local words, coded = packWords(table.concat(templates, '\n'))
+        local bits = {}
+        for index, stream in ipairs({packOrder(order), uses, numbers, words, coded}) do bits[index] = encode(stream) end
+        bits = table.concat(bits)
+        bits = bits .. ('0'):rep(-#bits % 6)
+        local characters = {}
+        for index = 0, 63 do characters[toBits(index, 6)] = alphabet:sub(index + 1, index + 1) end
+        return (bits:gsub('......', characters))
+    end
+
+    function compression.unpack(packed)
+        local values = {}
+        for index = 0, 63 do values[alphabet:sub(index + 1, index + 1)] = toBits(index, 6) end
+        local bits = packed:gsub('.', values)
+        assert(not bits:find('[^01]'), damaged)
+        local streams, position = {}, 1
+        for index = 1, streamCount do streams[index], position = decode(bits, position) end
+        local order, uses, numbers, wordList, coded = streams[1], streams[2], streams[3], streams[4], streams[5]
+
+        local words, parts = {}, {}
+        for word in (wordList .. wordBreak):gmatch('([^\2]*)\2') do words[#words + 1] = word end
+        for high, low in coded:gmatch('([\0-\55]?)(.)') do
+            local index = high == '' and low:byte() - 56 or high:byte() * 256 + low:byte() + 200
+            parts[#parts + 1] = assert(words[index + 1], damaged)
+        end
+        local templates = {}
+        for template in (table.concat(parts) .. '\n'):gmatch('([^\n]*)\n') do templates[#templates + 1] = template end
+
+        local nextNumber = numbers:gsub(manyEqual, '========'):gsub(someEqual, '==='):gmatch('([=+%- ])(%d*)')
+        local distinct, previous, used = {}, {}, 0
+        for kind, back in uses:gmatch('(%a)(%d*)') do
+            local id = kind == 'n' and used + 1 or used - tonumber(back)
+            if kind == 'n' then used = id end
+            local before, current, index = previous[id], {}, 0
+            distinct[#distinct + 1] = assert(templates[id], damaged):gsub(digits, function()
+                index = index + 1
+                local sign, amount = nextNumber()
+                assert(sign, damaged)
+                local value = amount
+                if sign == '=' then value = before[index]
+                elseif sign ~= ' ' then
+                    value = tostring(tonumber(before[index]) + (sign == '+' and tonumber(amount) or -tonumber(amount)))
+                end
+                current[index] = value
+                return value
+            end)
+            if index > 0 then previous[id] = current end
+        end
+
+        local lines, seen = {}, 0
+        for kind, first, second in order:gmatch('(%a)(%d*),?(%d*)') do
+            if kind == 'n' then seen = seen + 1; lines[#lines + 1] = distinct[seen]
+            elseif kind == 'r' then lines[#lines + 1] = distinct[seen - tonumber(first)]
+            else
+                local start = #lines + 1 - tonumber(second)
+                assert(start >= 1, damaged)
+                for index = start, start + tonumber(first) - 1 do lines[#lines + 1] = lines[index] end
+            end
+        end
+        return table.concat(lines, '\n')
+    end
+
+    -- Detects missing or altered pieces; it is not a protection against deliberate changes.
+    function compression.checksum(text)
+        local sum = #text
+        for part in text:gsub('[+/]', '0'):gmatch('%w%w?%w?%w?%w?%w?%w?%w?%w?%w?') do
+            sum = (sum * 31 + tonumber(part, 36)) % 2147483647
+        end
+        local _, lowercase = text:gsub('%l', '')
+        return string.format('%08x%04x', sum, lowercase % 65536)
+    end
+end
+
 -- grandMA2 helpers: object handles, free-slot search, XML import and macro/layout element builders.
 local function handle(object)
     return gma.show.getobj.handle(object)
@@ -685,6 +984,7 @@ return {order=26,install=function(panel)
         end)
         bar.stop()
         if not ok then error(result,0) end
+        panel.clearShowData(plan.layout)
         panel.inform('RESULT','Deleted '..result..' verified plugin objects from Layout '..plan.layout..'.\nGroups, fixtures, presets and pages were kept.')
         return true
     end
@@ -1008,6 +1308,31 @@ return {order=21,install=function(panel)
         return result
     end
 
+    -- What one time button does: choose the time and light up its own image.
+    local function fadeCommands(layout,image,count,index,value)
+        local commands={'SetVar $TPPW_FADE_'..layout..' = '..value}
+        for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
+        commands[#commands+1]='Copy Image '..(image+1)..' At Image '..(image+1+index)..' /m /nc'
+        return commands
+    end
+
+    -- The color macros need this variable, and it may be missing on a computer that did not create the picker.
+    function panel.restoreFadeVariables()
+        for _,layout in ipairs(panel.repairLayouts) do
+            if tostring(gma.show.getvar('TPPW_FADE_'..layout) or '')=='' then
+                local ok,settings=pcall(function() return panel.readLayoutSettings(readExistingLayout(layout)) end)
+                if ok and settings and settings.fadeScope=='colors' then
+                    for index,value in ipairs(settings.fadeTimes) do
+                        if value==settings.fade then
+                            for _,command in ipairs(fadeCommands(layout,settings.image,settings.count,index,value)) do gma.cmd(command) end
+                            panel.log('RESULT','The color time of Layout '..layout..' was missing and is now '..value..' s.')
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     local function buildControls(config,objects,labels,spacingX,spacingY)
         local times,previous=config.fadeTimes,config.previousLayout
         local count=#times
@@ -1031,10 +1356,11 @@ return {order=21,install=function(panel)
             local target=image+1+index
             -- colors: the color macros read this variable in their Goto Fade.
             -- show: Exec Time (SpecialMaster 2.3) overrides the cue timing of every executor.
-            local commands=scope=='show' and {'On SpecialMaster 2.3','SpecialMaster 2.3 At '..value}
-                or {'SetVar $TPPW_FADE_'..config.layout..' = '..value}
-            for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
-            commands[#commands+1]='Copy Image '..(image+1)..' At Image '..target..' /m /nc'
+            local commands=fadeCommands(config.layout,image,count,index,value)
+            if scope=='show' then
+                commands[1]='SpecialMaster 2.3 At '..value
+                table.insert(commands,1,'On SpecialMaster 2.3')
+            end
             createMacro(macro+index-1,(scope=='show' and 'Exec time ' or 'Color time ')..value..'s',{table.concat(commands,'; ')},{100,100,100})
             local address='Macro 1.'..(macro+index-1)
             gma.cmd('Assign '..address..' /info='..quote(text))
@@ -1170,7 +1496,9 @@ return {order=24,install=function(panel)
         return data
     end
 
-    local function parseOwnership(data,layout,owner)
+    -- insideShow: the show itself names this record, so the show identifier (a variable that may not have
+    -- loaded on this computer) is not needed to tell whose it is.
+    local function parseOwnership(data,layout,owner,insideShow)
         local format=data and #data<=maxBytes and data:match('^TPPWO([12])\n')
         assert(format,'Invalid ownership record.')
         local position=8
@@ -1188,7 +1516,7 @@ return {order=24,install=function(panel)
         -- Save As keeps the show's draft id and only changes its file name. The renamed show still holds
         -- these objects, and every one is compared with the record before anything is deleted.
         local recordedShow=read():match('^[^/]*')
-        assert(recordedShow==showIdentity():match('^[^/]*') and read()==tostring(layout),'Ownership record belongs to another picker or show.')
+        assert((insideShow or recordedShow==showIdentity():match('^[^/]*')) and read()==tostring(layout),'Ownership record belongs to another picker or show.')
         local count=tonumber(read())
         assert(count and count%1==0 and count>=1 and count<=1024,'Invalid ownership object count.')
         local records,seen={},{}
@@ -1213,12 +1541,26 @@ return {order=24,install=function(panel)
         return {layout=layout,owner=owner,records=records,kept=kept}
     end
 
+    -- The record lives in a local file and inside the show; either one is enough.
     function panel.readOwnership(layout)
         assert(type(layout)=='number' and layout%1==0 and layout>=1 and layout<=objectLimit,'Invalid picker layout.')
-        local owner=gma.show.getvar('TPPW_DELETE_'..layout)
+        -- Variables can be missing or come from another show, so the record inside the show decides.
+        local ownerInShow=panel.showDataOwner(layout)
+        local owner=ownerInShow or gma.show.getvar('TPPW_DELETE_'..layout)
         assert(owner,'This picker has no creation ownership record. Automatic deletion is blocked.')
-        local data=assert(readOwnerFile(owner),'The ownership record is missing. Automatic deletion is blocked.')
-        return parseOwnership(data,layout,owner)
+        local data=readOwnerFile(owner)
+        local valid,result=pcall(parseOwnership,data,layout,owner,ownerInShow~=nil)
+        if valid then return result end
+        local stored,reason=panel.readShowData(layout)
+        if stored then
+            local registry=parseOwnership(stored,layout,owner,true)
+            -- Unpacking takes several seconds, so this computer keeps a file for the next time.
+            local file=not data and io.open(ownerPath(owner),'wb')
+            if file then file:write(stored);file:close() end
+            return registry
+        end
+        if data then error(result,0) end
+        error('The ownership record is not on this computer. '..reason..' Automatic deletion is blocked.',0)
     end
 
     function panel.snapshotOwnedObject(address)
@@ -1499,6 +1841,32 @@ return {order=24,install=function(panel)
         gma.cmd('SetVar $TPPW_DELETE_'..registry.layout..' = '..quote(owner))
         assert(gma.show.getvar('TPPW_DELETE_'..registry.layout)==owner,'Could not save the ownership identifier.')
         registry.owner=owner
+        -- The file above already protects this computer, so a failure here only affects other ones.
+        local stored,problem=pcall(panel.saveShowData,registry.layout,owner,data)
+        registry.missingInShow=not stored
+        if not stored then
+            -- An older copy would be taken as the current record.
+            pcall(panel.clearShowData,registry.layout)
+            panel.warn('Layout '..registry.layout..' cannot be deleted from another computer: '..tostring(problem))
+        end
+    end
+
+    -- Pickers made before the show kept a copy only have the local file.
+    function panel.copyRecordsToShow()
+        for _,layout in ipairs(panel.repairLayouts) do
+            local readable,registry=false,nil
+            if not panel.hasShowData(layout) then readable,registry=pcall(panel.readOwnership,layout) end
+            if readable then
+                local stored,result=pcall(function()
+                    return panel.saveShowData(layout,registry.owner,recordText(registry,registry.owner))
+                end)
+                if stored then
+                    local text='The data of Layout '..layout..' was copied into '..result..'. Save the show to keep it.'
+                    panel.log('RESULT',text)
+                    gma.feedback('The Picker Plugin: '..text)
+                else panel.warn('The data of Layout '..layout..' could not be copied into the show: '..tostring(result)) end
+            end
+        end
     end
 
     function panel.deletableLayoutsJson()
@@ -1823,7 +2191,8 @@ return {order=25, install=function(panel)
         if panel.finishOwnership then
             local recorded,result=pcall(panel.finishOwnership,config)
             if not recorded then panel.warn('Ownership: '..tostring(result)) end
-            if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.' end
+            if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.'
+            elseif config.ownership.missingInShow then ownershipWarning=' Its data could not be kept in the show, so it can only be deleted from this computer.' end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
         panel.status = (config.edit and 'Edited' or repair and 'Repaired' or 'Created') .. ': Layout ' .. config.layout .. '. Use Open picker to test it.'..ownershipWarning..timingWarning
@@ -5137,7 +5506,7 @@ function deletionSummary() {
         if (state.groups.length > maxGroups) return [`Choose at most ${maxGroups} groups.`];
         // Same safety rule as Delete: only pickers with an ownership record may lose rows.
         if (state.mode === 'edit' && !deletion.canDelete(state.layoutId) && originalGroups().some(id => !state.groups.includes(id))) {
-            return ['Groups can only be removed from pickers created with an ownership record. Use Delete and create a new picker.'];
+            return ['Neither the show nor this computer has the ownership record of this picker, so its groups cannot be removed. Keep them, or create a new picker.'];
         }
         const names = state.groups.map(id => settings(id).name.trim());
         if (names.some(name => !name || new TextEncoder().encode(name).length > 64 || /[\x00-\x1f";{}\[\]]/.test(name))) {
@@ -6186,6 +6555,7 @@ sessionWatch.initialize();
     end
     function panel.openWeb()
         panel.resetPalette();panel.loadSettings();panel.refreshInventory()
+        panel.forgetShowData();panel.copyRecordsToShow();panel.restoreFadeVariables()
         panel.saveSettings=saveWebSettings
         panel.render=function()
             gma.cmd('Select Layout '..panel.lastPickerId)
@@ -6201,6 +6571,138 @@ sessionWatch.initialize();
             panel.saveSettings()
             panel.run(packet.mode~='create' and packet.mode or false)
         end
+    end
+end}
+end)
+registerModule("showData", function()
+-- Keeps each picker's ownership record inside the show, so it reaches any computer the show is opened on.
+-- It lives in a macro because pool objects always load with the show; show variables can stay behind.
+return {order=19,install=function(panel)
+    local firstSlot=5000
+    -- How much text MA2 keeps per macro line is not documented. Every size is read back before it is trusted.
+    local pieceSizes={700,240}
+    -- Reading one record happens several times per session and unpacking it is the slow part.
+    local unpacked={}
+    -- Slots holding picker data, found with one search per session because it takes about a second.
+    local dataSlots
+
+    local function parseHeader(slot,layout)
+        local object=handle('Macro 1.'..slot)
+        local info=object and gma.show.property.get(object,'Info')
+        local id,checksum,owner=tostring(info or ''):match('^TPPWD L=(%d+) C=(%x+) O=([%d%-]+)$')
+        if tonumber(id)~=layout then return nil end
+        return {slot=slot,checksum=checksum,owner=owner,created=tonumber(owner:match('^%d+')) or 0}
+    end
+
+    -- The plugin stays loaded between sessions, while macros can be moved or another show opened.
+    function panel.forgetShowData()
+        dataSlots=nil
+    end
+
+    -- Newest first: an interrupted save can leave the previous macro next to the new one.
+    local function findMacros(layout)
+        if not dataSlots then
+            dataSlots={}
+            for slot=firstSlot,objectLimit do
+                local object=handle('Macro 1.'..slot)
+                if object and tostring(gma.show.property.get(object,'Info') or ''):match('^TPPWD ') then dataSlots[#dataSlots+1]=slot end
+            end
+        end
+        local macros={}
+        for _,slot in ipairs(dataSlots) do macros[#macros+1]=parseHeader(slot,layout) end
+        table.sort(macros,function(a,b) return a.created>b.created end)
+        return macros
+    end
+
+    local function readPacked(slot,checksum)
+        local ok,macro=pcall(panel.snapshotOwnedObject,'Macro 1.'..slot)
+        if not ok then return nil end
+        local pieces={}
+        for piece in macro.snapshot:gmatch('<info>([^<]*)</info>') do pieces[#pieces+1]=piece:gsub('%s+','') end
+        local packed=table.concat(pieces)
+        return compression.checksum(packed)==checksum and packed or nil
+    end
+
+    local function deleteMacro(slot)
+        local address='Macro 1.'..slot
+        if handle(address) then gma.cmd('Delete '..address..' /nc') end
+        assert(not handle(address),'Could not delete '..address..'.')
+    end
+
+    -- The data goes in the line notes, so pressing the macro does nothing.
+    local function importMacro(slot,layout,packed,pieceSize)
+        local text={xmlHeader,'<Macro index="0" name="Picker '..layout..' data - keep">'}
+        for first=1,#packed,pieceSize do
+            text[#text+1]='<Macroline index="'..(#text-2)..'"><info>'..packed:sub(first,first+pieceSize-1)..'</info></Macroline>'
+        end
+        text[#text+1]='</Macro></MA>'
+        importXml('the-picker-plugin-data-'..slot..'.xml',table.concat(text),'Macro 1.'..slot,false,'macros')
+    end
+
+    -- Identifier of the record the show carries, or nil.
+    function panel.showDataOwner(layout)
+        local header=findMacros(layout)[1]
+        return header and header.owner
+    end
+
+    function panel.hasShowData(layout)
+        local header=findMacros(layout)[1]
+        return header~=nil and readPacked(header.slot,header.checksum)~=nil
+    end
+
+    -- Returns the record text, or nil and the reason.
+    function panel.readShowData(layout)
+        local header=findMacros(layout)[1]
+        if not header then return nil,'The show has no copy of it.' end
+        local key=header.owner..' '..header.checksum
+        if unpacked.key~=key then
+            local damaged='The copy in Macro 1.'..header.slot..' is incomplete or damaged.'
+            local packed=readPacked(header.slot,header.checksum)
+            if not packed then return nil,damaged end
+            local bar=startProgress('The Picker Plugin - reading the picker data from the show',1)
+            local ok,text=pcall(compression.unpack,packed)
+            bar.stop()
+            if not ok then return nil,damaged end
+            unpacked={key=key,text=text}
+        end
+        return unpacked.text
+    end
+
+    -- The previous macro stays until the new one was written and read back.
+    function panel.saveShowData(layout,owner,text)
+        local bar=startProgress('The Picker Plugin - keeping the picker data in the show',1)
+        local compressed,packed=pcall(compression.pack,text)
+        bar.stop()
+        if not compressed then error(packed,0) end
+        local checksum=compression.checksum(packed)
+        local previous=findMacros(layout)
+        local slot=panel.findPickerRange('Macro',1)
+        local address='Macro 1.'..slot
+        assert(not handle(address),address..' is in use. Nothing was replaced.')
+        local written,problem=pcall(function()
+            local complete=false
+            for _,pieceSize in ipairs(pieceSizes) do
+                importMacro(slot,layout,packed,pieceSize)
+                complete=readPacked(slot,checksum)==packed
+                if complete then break end
+                panel.log('ERROR','MA2 did not keep '..pieceSize..' characters per macro line in '..address..'.')
+                deleteMacro(slot)
+            end
+            assert(complete,'MA2 did not keep the picker data in '..address..'.')
+            gma.cmd('Assign '..address..' /info='..quote('TPPWD L='..layout..' C='..checksum..' O='..owner))
+            assert(parseHeader(slot,layout),'MA2 did not keep the identification of '..address..'.')
+        end)
+        if not written then
+            pcall(deleteMacro,slot)
+            error(problem,0)
+        end
+        dataSlots[#dataSlots+1]=slot
+        for _,header in ipairs(previous) do deleteMacro(header.slot) end
+        return address
+    end
+
+    function panel.clearShowData(layout)
+        for _,header in ipairs(findMacros(layout)) do deleteMacro(header.slot) end
     end
 end}
 end)

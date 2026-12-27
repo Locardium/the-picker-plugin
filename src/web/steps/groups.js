@@ -112,7 +112,7 @@
         if (state.groups.length > maxGroups) return [`Choose at most ${maxGroups} groups.`];
         // Same safety rule as Delete: only pickers with an ownership record may lose rows.
         if (state.mode === 'edit' && !deletion.canDelete(state.layoutId) && originalGroups().some(id => !state.groups.includes(id))) {
-            return ['Groups can only be removed from pickers created with an ownership record. Use Delete and create a new picker.'];
+            return ['Neither the show nor this computer has the ownership record of this picker, so its groups cannot be removed. Keep them, or create a new picker.'];
         }
         const names = state.groups.map(id => settings(id).name.trim());
         if (names.some(name => !name || new TextEncoder().encode(name).length > 64 || /[\x00-\x1f";{}\[\]]/.test(name))) {

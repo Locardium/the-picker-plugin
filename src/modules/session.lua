@@ -251,6 +251,7 @@ return {order=30,install=function(panel)
     end
     function panel.openWeb()
         panel.resetPalette();panel.loadSettings();panel.refreshInventory()
+        panel.forgetShowData();panel.copyRecordsToShow();panel.restoreFadeVariables()
         panel.saveSettings=saveWebSettings
         panel.render=function()
             gma.cmd('Select Layout '..panel.lastPickerId)

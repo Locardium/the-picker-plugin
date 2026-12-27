@@ -58,6 +58,31 @@ return {order=21,install=function(panel)
         return result
     end
 
+    -- What one time button does: choose the time and light up its own image.
+    local function fadeCommands(layout,image,count,index,value)
+        local commands={'SetVar $TPPW_FADE_'..layout..' = '..value}
+        for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
+        commands[#commands+1]='Copy Image '..(image+1)..' At Image '..(image+1+index)..' /m /nc'
+        return commands
+    end
+
+    -- The color macros need this variable, and it may be missing on a computer that did not create the picker.
+    function panel.restoreFadeVariables()
+        for _,layout in ipairs(panel.repairLayouts) do
+            if tostring(gma.show.getvar('TPPW_FADE_'..layout) or '')=='' then
+                local ok,settings=pcall(function() return panel.readLayoutSettings(readExistingLayout(layout)) end)
+                if ok and settings and settings.fadeScope=='colors' then
+                    for index,value in ipairs(settings.fadeTimes) do
+                        if value==settings.fade then
+                            for _,command in ipairs(fadeCommands(layout,settings.image,settings.count,index,value)) do gma.cmd(command) end
+                            panel.log('RESULT','The color time of Layout '..layout..' was missing and is now '..value..' s.')
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     local function buildControls(config,objects,labels,spacingX,spacingY)
         local times,previous=config.fadeTimes,config.previousLayout
         local count=#times
@@ -81,10 +106,11 @@ return {order=21,install=function(panel)
             local target=image+1+index
             -- colors: the color macros read this variable in their Goto Fade.
             -- show: Exec Time (SpecialMaster 2.3) overrides the cue timing of every executor.
-            local commands=scope=='show' and {'On SpecialMaster 2.3','SpecialMaster 2.3 At '..value}
-                or {'SetVar $TPPW_FADE_'..config.layout..' = '..value}
-            for offset=1,count do commands[#commands+1]='Copy Image '..image..' At Image '..(image+1+offset)..' /m /nc' end
-            commands[#commands+1]='Copy Image '..(image+1)..' At Image '..target..' /m /nc'
+            local commands=fadeCommands(config.layout,image,count,index,value)
+            if scope=='show' then
+                commands[1]='SpecialMaster 2.3 At '..value
+                table.insert(commands,1,'On SpecialMaster 2.3')
+            end
             createMacro(macro+index-1,(scope=='show' and 'Exec time ' or 'Color time ')..value..'s',{table.concat(commands,'; ')},{100,100,100})
             local address='Macro 1.'..(macro+index-1)
             gma.cmd('Assign '..address..' /info='..quote(text))
