@@ -54,6 +54,7 @@ return {order=21,install=function(panel)
         local times,previous=config.fadeTimes,config.previousLayout
         local count=#times
         local reuse=previous and previous.count==count
+            and not panel.keptApart(config.layout,'Macro 1.',previous.macro,count) and not panel.keptApart(config.layout,'Image ',previous.image,count+2)
         local macro=reuse and previous.macro or panel.findPickerRange('Macro',count)
         local image=reuse and previous.image or panel.findPickerRange('Image',count+2)
         if config.registerOwned and not reuse then

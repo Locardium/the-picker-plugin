@@ -5,7 +5,15 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- **Check & fix**: compares every object of a picker with what the plugin created and lists what changed (edited cues, moved buttons, edited macros, missing objects). For each one you choose to accept the change, recreate it or keep it apart from the picker. Edit, Repair and Delete offer the same review when they find differences.
 - **Log file**: every session, error and decision is written to `importexport/the-picker-plugin.log` on the PC that runs the plugin.
+
+### Changed
+- Objects that do not match no longer block Delete or group removal for good: the plugin lists them (up to 8) and offers to review them. Cancelling the review of a Delete still deletes nothing.
+
+### Fixed
+- Using a picker no longer blocks Delete or removing groups in Edit. Pressing a color or time button changes the state images, and the ownership check took that for a modified object.
+- Delete and group removal keep working after the show is saved under another name, and no longer depend on MA2 object handles staying the same after a reload.
 
 ## [1.0.0] - 2026-11-30
 

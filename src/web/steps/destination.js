@@ -46,6 +46,8 @@ function deletionSummary() {
         {id: 'edit', title: 'Edit existing', subtitle: 'Change a saved picker', icon: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'},
         {id: 'repair', title: 'Repair existing', subtitle: 'Rebuild links, keep cues',
             icon: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.1-.6-.6-2.1z'},
+        {id: 'check', title: 'Check & fix', subtitle: 'Review objects changed by hand',
+            icon: 'M9 11l3 3 8-8M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10'},
         {id: 'delete', title: 'Delete existing', subtitle: 'Remove a picker and its objects', destructive: true,
             icon: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3'},
     ];
@@ -55,6 +57,7 @@ function deletionSummary() {
         if (mode === 'edit' && !session.layouts.some(layout => hasDefinition(layout.id))) return 'No picker with a saved definition.';
         if (mode === 'repair' && !session.layouts.length) return 'No existing picker found.';
         if (mode === 'delete' && !session.layouts.some(layout => deletion.canDelete(layout.id))) return 'No picker has a creation record to delete.';
+        if (mode === 'check' && !session.layouts.some(layout => deletion.canDelete(layout.id))) return 'No picker has a creation record to check.';
         return null;
     }
 
@@ -66,7 +69,7 @@ function deletionSummary() {
         if (mode === 'create' && (previous === 'edit' || previous === 'repair')) layoutSettings.load({fade: 0, fadeTimes: state.fadeTimes, spacing: state.spacing});
         if (mode === 'edit' && !hasDefinition(state.layoutId)) state.layoutId = session.layouts.find(layout => hasDefinition(layout.id)).id;
         if (mode === 'create') changed({structure: true});
-        else if (mode === 'delete') {
+        else if (deletion.active()) {
             if (!deletion.canDelete(state.deleteId)) state.deleteId = initialDeleteId();
             changed({structure: true});
         } else loadExisting();
@@ -111,12 +114,22 @@ function deletionSummary() {
             : "Faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Change it to move this picker's executors."));
     }
 
+    function checkFields() {
+        const layouts = session.layouts.filter(layout => deletion.canDelete(layout.id));
+        return [
+            h('div', {class: 'fields'}, h('div', {class: 'field'},
+                labelRow('layout', 'Picker to check', 'Compares every object with what the plugin created. If something is different, a new page lists it and you choose what to do with each one.'),
+                layoutSelect(layouts, state.deleteId, id => { state.deleteId = id; changed({structure: true}); }, plainLabel))),
+            h('p', {class: 'note'}, 'Checking changes nothing. If objects differ, you decide what happens to each one before anything is applied.'),
+        ];
+    }
+
     function deleteFields() {
         const layouts = session.layouts.filter(layout => deletion.canDelete(layout.id));
         if (!layouts.length) return h('p', {class: 'note'}, 'No picker in this show has a complete creation record, so none can be deleted.');
         return [
             h('div', {class: 'fields'}, h('div', {class: 'field'},
-                labelRow('layout', 'Picker to delete', 'Only pickers with a complete creation ownership record can be deleted. MA2 verifies every object and asks for confirmation; any changed or unverifiable object blocks the deletion.'),
+                labelRow('layout', 'Picker to delete', 'Only pickers with a complete creation ownership record can be deleted. MA2 verifies every object, lets you review the ones that changed and asks for confirmation.'),
                 layoutSelect(layouts, state.deleteId, id => { state.deleteId = id; changed({structure: true}); }, plainLabel))),
             deletionSummary(),
             h('p', {class: 'note danger-text'}, "Can't be undone. Save your show first."),
@@ -140,11 +153,11 @@ function deletionSummary() {
             h('span', {class: 'radio-dot'})))),
             h('div', {class: 'panel'}, state.mode === 'create'
                 ? h('div', {class: 'fields'}, executorField('One executor per group: faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Missing pages are created; existing pages are kept.'))
-                : state.mode === 'delete' ? deleteFields() : existingFields()));
+                : state.mode === 'delete' ? deleteFields() : state.mode === 'check' ? checkFields() : existingFields()));
     }
 
     function errors() {
-        if (state.mode === 'delete') {
+        if (deletion.active()) {
             return deletion.canDelete(state.deleteId) ? [] : ['Choose a picker with a verified creation ownership record, or switch to another destination.'];
         }
         const messages = [executorError()].filter(Boolean);
@@ -163,9 +176,9 @@ function deletionSummary() {
         render,
         errors,
         summary: () => {
-            if (state.mode === 'delete') {
+            if (deletion.active()) {
                 const layout = session.layouts.find(item => item.id === state.deleteId);
-                return `Delete ${layout ? plainLabel(layout) : `Layout ${state.deleteId}`}`;
+                return `${state.mode === 'delete' ? 'Delete' : 'Check'} ${layout ? plainLabel(layout) : `Layout ${state.deleteId}`}`;
             }
             const executor = `Executor ${state.executor.trim()}`;
             if (state.mode === 'create') return `Create new · ${executor}`;

@@ -13,6 +13,7 @@ Everything is local. The wizard is a single HTML file the plugin writes next to 
 - **Create** a new picker from your groups (up to 8 rows) and up to 24 color columns.
 - **Edit** a picker built by this plugin: change colors, sources, fade times and spacing, **add or remove groups**, or **move its executors** to a new first executor.
 - **Repair** an existing picker's links and layout while keeping its cues.
+- **Check & fix** a picker: see which of its objects were changed by hand and accept, recreate or keep each one apart.
 - **Delete** a picker. Only objects the plugin created, and can verify unchanged, are removed.
 - Three color sources per row: automatic **RGB**, **Color presets** from the show (wheels and mixed fixtures), or a **wheel value** percentage.
 - Fade-time buttons (up to 12 times, 0-60 s) and adjustable button spacing.
@@ -36,7 +37,7 @@ Copying new files does not reload a plugin: import the XML again after updating.
 ## Use
 
 1. **Run the plugin.** It reads your groups and Color presets and opens the wizard in your browser.
-2. **Destination.** Choose Create, Edit, Repair or Delete and the first executor. Repair and Delete skip the editing steps: a picker with a saved definition goes straight to Review, and one without it only asks for its original executor and groups.
+2. **Destination.** Choose Create, Edit, Repair, Check & fix or Delete and the first executor. Repair, Check & fix and Delete skip the editing steps: a picker with a saved definition goes straight to Review, and one without it only asks for its original executor and groups.
 
    ![Destination](docs/screenshots/01-destination.png)
 
@@ -60,7 +61,7 @@ Copying new files does not reload a plugin: import the XML again after updating.
 
 - **Building clears the programmer.** Save your show first.
 - The plugin only creates objects in slots 5000-9999 so it stays away from everyday programming.
-- **Delete** (and removing groups in Edit) only touches objects listed in the picker's ownership record, each re-checked against what the plugin originally created. If anything was changed or replaced, nothing is deleted. Groups, fixtures, presets and pages are always kept.
+- **Delete** (and removing groups in Edit) only touches objects listed in the picker's ownership record, each re-checked against what the plugin originally created. Pressing the picker's buttons or saving the show under another name does not count as a change. If anything else was changed or replaced, the plugin lists it and lets you decide object by object; nothing is deleted until every difference is settled. Groups, fixtures, presets and pages are always kept.
 
   ![Delete review](docs/screenshots/06-delete-review.png)
 

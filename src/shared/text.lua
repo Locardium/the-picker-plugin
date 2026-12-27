@@ -5,6 +5,10 @@ local function xmlEscape(value)
         :gsub('"', '&quot;'):gsub("'", '&apos;')
 end
 
+local function xmlUnescape(value)
+    return (tostring(value):gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&quot;', '"'):gsub('&apos;', "'"):gsub('&amp;', '&'))
+end
+
 local function quote(value)
     return '"' .. tostring(value):gsub('["\r\n]', ' ') .. '"'
 end

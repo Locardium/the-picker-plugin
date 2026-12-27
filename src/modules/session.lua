@@ -42,14 +42,21 @@ return {order=30,install=function(panel)
     end
     function panel.validatePacket(packet,session)
         assert(type(packet)=='table','Invalid configuration.')
-        local allowed={version=true,session=true,mode=true,groups=true,presets=true,rows=true,executor=true,fade=true,repairId=true,colors=true,revision=true,fadeTimes=true,spacing=true}
+        if session.review then
+            assert(packet.version==3 and packet.mode=='fix' and packet.session==session.token,'This page only accepts the review of the picker objects.')
+            for key in pairs(packet) do assert(key=='version' or key=='session' or key=='mode' or key=='decisions' or key=='revision','Unexpected review field.') end
+            assert(type(packet.revision)=='number' and packet.revision%1==0 and packet.revision>=1 and packet.revision<=20,'Invalid configuration revision.')
+            panel.validateDecisions(packet.decisions,session.review)
+            return packet
+        end
+        local allowed={version=true,session=true,mode=true,groups=true,presets=true,rows=true,executor=true,fade=true,repairId=true,colors=true,revision=true,fadeTimes=true,spacing=true,fadeScope=true}
         for key in pairs(packet) do assert(allowed[key],'Unexpected configuration field: '..tostring(key)) end
         assert((packet.version==1 or packet.version==2 or packet.version==3) and packet.session==session.token,'This configuration belongs to another session. Save from the current HTML.')
         assert(packet.revision==nil or type(packet.revision)=='number' and packet.revision%1==0 and packet.revision>=0 and packet.revision<=20,'Invalid configuration revision.')
-        if packet.mode=='delete' then
-            assert(packet.version==3,'Invalid deletion configuration version.')
-            for key in pairs(packet) do assert(key=='version' or key=='session' or key=='mode' or key=='repairId' or key=='revision','Unexpected deletion field.') end
-            assert(type(packet.repairId)=='number' and packet.repairId%1==0 and packet.repairId>=1 and packet.repairId<=objectLimit,'Invalid deletion layout.')
+        if packet.mode=='delete' or packet.mode=='check' then
+            assert(packet.version==3,'Invalid configuration version for this operation.')
+            for key in pairs(packet) do assert(key=='version' or key=='session' or key=='mode' or key=='repairId' or key=='revision','Unexpected field for this operation.') end
+            assert(type(packet.repairId)=='number' and packet.repairId%1==0 and packet.repairId>=1 and packet.repairId<=objectLimit,'Invalid picker layout.')
             panel.readOwnership(packet.repairId)
             return packet
         end
@@ -80,8 +87,9 @@ return {order=30,install=function(panel)
             end
         end
         if best then
-            panel.resetPalette()
-            if best.version==3 and best.mode~='delete' then panel.useColors(best.colors) end
+            -- A review can run in the middle of an Edit, whose colors must survive it.
+            if best.mode~='fix' then panel.resetPalette() end
+            if best.version==3 and best.colors then panel.useColors(best.colors) end
             return best,nil,bestPath
         end
         return nil,reason or 'Configuration not found yet. Download the JSON, then press OK again.'
@@ -98,7 +106,22 @@ return {order=30,install=function(panel)
         end
         palette=activePalette
     end
-    function panel.exportSession()
+    local function stringsJson(values)
+        local list={}
+        for index,value in ipairs(values) do list[index]=panel.jsonString(value) end
+        return '['..table.concat(list,',')..']'
+    end
+    local function reviewJson(review)
+        local objects={}
+        for index,object in ipairs(review.objects) do
+            objects[index]='{"address":'..panel.jsonString(object.address)..',"name":'..panel.jsonString(object.name)
+                ..',"status":'..panel.jsonString(object.status)..',"details":'..stringsJson(object.details)
+                ..',"actions":'..stringsJson(object.actions)..'}'
+        end
+        return '{"layout":'..review.layout..',"context":'..panel.jsonString(review.context)..',"objects":['..table.concat(objects,',')..']}'
+    end
+    -- With `review` the page only shows those objects instead of the setup wizard.
+    function panel.exportSession(review)
         ThePickerPluginCounter=(ThePickerPluginCounter or 0)+1
         local token=tostring(os.time())..'-'..tostring(math.floor(os.clock()*1000000))..'-'..ThePickerPluginCounter
         local directory=tostring(gma.show.getvar('PATH'))..'/importexport'
@@ -106,8 +129,8 @@ return {order=30,install=function(panel)
         session.htmlPath=directory..'/the-picker-plugin.html'
         session.jsonPath=directory..'/'..session.filename
         session.directory=directory
+        session.review=review
         assert(not exists(session.jsonPath),'A configuration already exists for this session.')
-        local definitions=panel.definitionsJson()
         local showName=gma.show.getvar('SHOWFILE')
         showName=tostring(showName or '<unnamed>')
         local draftId=gma.show.getvar('TPPW_DRAFT_ID')
@@ -120,13 +143,18 @@ return {order=30,install=function(panel)
         local showId=directory..'/'..draftId..'/'..showName
         local data='{"version":3,"session":'..panel.jsonString(token)..',"filename":'..panel.jsonString(session.filename)
             ..',"showId":'..panel.jsonString(showId)..',"showName":'..panel.jsonString(showName)
-            ..',"directory":'..panel.jsonString(directory)..',"groups":'..listObjects('Group',panel.availableGroups)
-            ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
-            ..',"deletableLayouts":'..panel.deletableLayoutsJson()
-            ..',"colors":'..panel.colorsJson()..',"definitions":'..definitions..',"selected":'..numbers(panel.groups)
-            ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
-            ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
-            ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'
+        if review then
+            data=data..',"groups":[],"presets":[],"layouts":[],"definitions":[],"selected":[],"rows":[],"executor":"","repairId":0,"colors":'
+                ..panel.colorsJson(panel.defaultPalette)..',"review":'..reviewJson(review)..'}'
+        else
+            data=data..',"directory":'..panel.jsonString(directory)..',"groups":'..listObjects('Group',panel.availableGroups)
+                ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
+                ..',"deletableLayouts":'..panel.deletableLayoutsJson()
+                ..',"colors":'..panel.colorsJson()..',"definitions":'..panel.definitionsJson()..',"selected":'..numbers(panel.groups)
+                ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
+                ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
+                ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'
+        end
         -- Object labels are untrusted text, including sequences such as </script>.
         data=data:gsub('<','\\u003c'):gsub('>','\\u003e'):gsub('&','\\u0026')
         writeFile(session.htmlPath,'\239\187\191'..(htmlTemplate:gsub('__SESSION_DATA__',function() return data end)))
@@ -161,6 +189,58 @@ return {order=30,install=function(panel)
         if panel.lastPickerId then gma.user.setvar('TPPS_RESULT',tostring(panel.lastPickerId)) end
         panel.saveRowSettings()
     end
+    -- Shows a page and waits until accept(packet) takes a saved configuration. Returns that packet, or nil when
+    -- the user cancels. accept returns true, or nil and the reason to keep waiting.
+    local function converse(session,instructions,accept)
+        panel.activeSession=session
+        local opened=panel.tryOpenBrowser(session.htmlPath)
+        local message=(opened and 'The local HTML was sent to your browser.' or 'Open this local HTML in Chrome or Edge:\n'..session.htmlPath)
+            ..'\n\n'..instructions..' The plugin checks your standard Downloads folder automatically.'
+            ..'\n\nDownloads use this session name plus a revision number:\n'..session.filename
+            ..'\n\nAfter saving, press OK here to continue. Cancel closes this session.'
+        local missingAttempts=0
+        while gma.gui.confirm('The Picker Plugin v'..panel.version..' - waiting for configuration',message) do
+            local packet,reason=panel.readPacket(session)
+            if packet then
+                local accepted,problem=accept(packet)
+                if accepted then
+                    panel.log('DECISION','Accepted from the browser: '..packet.mode..((packet.repairId or 0)>0 and ', Layout '..packet.repairId or ''))
+                    -- Consume exactly this validated session file before any show mutation.
+                    panel.consumeSession(session)
+                    panel.removeSessionHtml(session)
+                    return packet
+                end
+                reason=problem
+            elseif reason:find('not found',1,true) then
+                missingAttempts=missingAttempts+1
+                if missingAttempts==2 then
+                    local folder=gma.textinput('Custom Downloads folder (blank = standard)',gma.user.getvar('TPPW_DOWNLOADS') or '')
+                    if folder and folder~='' then gma.user.setvar('TPPW_DOWNLOADS',folder) end
+                end
+            end
+            panel.log('ERROR',reason)
+            message=reason..'\n\nExpected filename:\n'..session.filename..'\n\nPress OK to check again, or Cancel to stop.'
+        end
+        panel.log('DECISION','Cancelled while waiting for the browser.')
+        -- Cancellation invalidates this unique session; unrelated files are untouched.
+        if panel.readPacket(session) then panel.consumeSession(session) end
+        panel.removeSessionHtml(session)
+        return nil
+    end
+    function panel.askReview(review)
+        return converse(panel.exportSession(review),'Choose what to do with each object and press Apply choices.',function() return true end)
+    end
+    local function acceptPicker(packet)
+        if packet.mode=='delete' or packet.mode=='check' then return true end
+        panel.groups,panel.executor=packet.groups,packet.executor
+        panel.presets=packet.presets or panel.presets
+        panel.rows=packet.version>=2 and packet.rows or nil
+        panel.fade,panel.repairId=packet.fade,packet.repairId
+        panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing} or nil
+        local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
+        if ready then return true end
+        return nil,'The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'
+    end
     function panel.openWeb()
         panel.resetPalette();panel.loadSettings();panel.refreshInventory()
         panel.saveSettings=saveWebSettings
@@ -168,54 +248,15 @@ return {order=30,install=function(panel)
             gma.cmd('Select Layout '..panel.lastPickerId)
             gma.gui.msgbox('The Picker Plugin',panel.status)
         end
-        local session=panel.exportSession()
-        panel.activeSession=session
-        local opened=panel.tryOpenBrowser(session.htmlPath)
-        local message=(opened and 'The local HTML was sent to your browser.' or 'Open this local HTML in Chrome or Edge:\n'..session.htmlPath)
-            ..'\n\nChoose your settings and press Save. The plugin checks your standard Downloads folder automatically.'
-            ..'\n\nDownloads use this session name plus a revision number:\n'..session.filename
-            ..'\n\nAfter saving, press OK here to continue. Cancel closes this session.'
-        local missingAttempts=0
-        while gma.gui.confirm('The Picker Plugin v'..panel.version..' - waiting for configuration',message) do
-            local packet,reason,actualPath=panel.readPacket(session)
-            if packet and packet.mode=='delete' then
-                local ready,plan=pcall(panel.prepareDeletion,packet.repairId)
-                if ready then
-                    panel.consumeSession(session)
-                    panel.removeSessionHtml(session)
-                    panel.runDeletion(plan)
-                    return
-                end
-                reason='Deletion blocked. Nothing was deleted:\n'..tostring(plan)
-            elseif packet then
-                panel.groups,panel.executor=packet.groups,packet.executor
-                panel.presets=packet.presets or panel.presets
-                panel.rows=packet.version>=2 and packet.rows or nil
-                panel.fade,panel.repairId=packet.fade,packet.repairId
-                panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing} or nil
-                local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
-                if ready then
-                    -- Consume exactly this validated session file before any show mutation.
-                    panel.consumeSession(session)
-                    panel.removeSessionHtml(session)
-                    panel.saveSettings()
-                    panel.run(packet.mode~='create' and packet.mode or false)
-                    return
-                end
-                reason='The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'
-            end
-            if not packet and reason:find('not found',1,true) then
-                missingAttempts=missingAttempts+1
-                if missingAttempts==2 then
-                    local folder=gma.textinput('Custom Downloads folder (blank = standard)',gma.user.getvar('TPPW_DOWNLOADS') or '')
-                    if folder and folder~='' then gma.user.setvar('TPPW_DOWNLOADS',folder) end
-                end
-            end
-            message=reason..'\n\nExpected filename:\n'..session.filename..'\n\nPress OK to check again, or Cancel to stop.'
+        local packet=converse(panel.exportSession(),'Choose your settings and press Save.',acceptPicker)
+        if not packet then return end
+        if packet.mode=='check' then panel.checkPicker(packet.repairId)
+        elseif packet.mode=='delete' then
+            local plan,reason=panel.resolveOwnership(packet.repairId,'delete')
+            if plan then panel.runDeletion(plan) else panel.inform('ERROR','Nothing was deleted.\n'..reason) end
+        else
+            panel.saveSettings()
+            panel.run(packet.mode~='create' and packet.mode or false)
         end
-        -- Cancellation invalidates this unique session; unrelated files are untouched.
-        local packet=panel.readPacket(session)
-        if packet then panel.consumeSession(session) end
-        panel.removeSessionHtml(session)
     end
 end}

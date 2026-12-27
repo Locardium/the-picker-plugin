@@ -61,7 +61,7 @@ local function readExistingLayout(id)
         for offset=0,(rowCount+1)*count-1 do
             local object=handle('Macro 1.'..(macroStart+offset))
             local info=tostring(object and gma.show.property.get(object,'Info') or '')
-            assert(info==prefix or info:sub(1,#prefix+1)==prefix..' ','Picker macro ownership changed.')
+            assert(info==prefix or info:sub(1,#prefix+1)==prefix..' ','Macro '..(macroStart+offset)..' is missing or no longer belongs to this picker. Use Check & fix to recreate it.')
         end
         return config
     end

@@ -1,14 +1,5 @@
 -- Deletes a plugin-created picker after every object is verified against its ownership record.
 return {order=26,install=function(panel)
-    function panel.prepareDeletion(layout)
-        local registry=panel.readOwnership(layout)
-        local bar=startProgress('The Picker Plugin',#registry.records)
-        local ok,result=pcall(panel.verifyOwnership,registry,bar)
-        bar.stop()
-        if not ok then error(result,0) end
-        return result
-    end
-
     function panel.runDeletion(plan)
         local groups={Layout={},Sequence={},Executor={},Macro={},Image={}}
         for _,record in ipairs(plan.records) do
@@ -46,7 +37,7 @@ return {order=26,install=function(panel)
             bar.step('Deleting '..index..'/'..#ordered)
             -- Keep addresses typed and singular. Never delete a pool, range or page.
             local object=panel.snapshotOwnedObject(record.address)
-            assert(object.identity==record.identity and object.snapshot==record.snapshot,'Object changed during deletion. Deletion stopped.')
+            assert(object.identity==record.identity and panel.matchesRecord(current,record,object),'Object changed during deletion. Deletion stopped.')
             gma.cmd('Delete '..record.address..' /nc')
             assert(not handle(record.address),'Could not delete '..record.address..'. Deletion stopped.')
         end

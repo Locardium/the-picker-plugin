@@ -14,7 +14,7 @@ function initialDeleteId() {
 
 // Every value the user can change lives here; the DOM only displays it.
 const state = {
-    mode: 'create', // create | edit | repair | delete
+    mode: 'create', // create | edit | repair | check | delete
     step: 'destination',
     visited: new Set(['destination']),
     groups: session.selected.filter(id => session.groups.some(group => group.id === id)),
@@ -245,7 +245,7 @@ function renderFooter() {
     const deleting = state.mode === 'delete';
     $('#back').disabled = state.busy || state.ended || list.indexOf(current) <= 0;
     $('#step-count').textContent = `Step ${steps.indexOf(current) + 1} of ${steps.length}`;
-    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : state.mode === 'repair' ? 'Repair picker' : 'Generate Color Picker';
+    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : state.mode === 'check' ? 'Check picker' : state.mode === 'repair' ? 'Repair picker' : 'Generate Color Picker';
     $('#next').classList.toggle('primary', !(deleting && !next));
     $('#next').classList.toggle('danger', deleting && !next);
     $('#next').disabled = state.busy || state.ended || stepErrors(current).length > 0;
@@ -257,11 +257,11 @@ function renderStatus() {
 }
 
 function renderPreview() {
-    const deleting = state.mode === 'delete';
-    $('#preview-title').textContent = state.step === 'review' && !deleting ? 'Final layout' : 'Layout preview';
-    $('#preview').hidden = deleting;
-    $('#preview-empty').hidden = !deleting;
-    if (deleting) return;
+    const empty = deletion.active();
+    $('#preview-title').textContent = state.step === 'review' && !empty ? 'Final layout' : 'Layout preview';
+    $('#preview').hidden = empty;
+    $('#preview-empty').hidden = !empty;
+    if (empty) return;
     const spacing = layoutSettings.gaps();
     const rows = state.groups.length ? state.groups : [null];
     $('#color-preview').replaceChildren(...[...rows, 'ALL'].map(id => h('div', {
@@ -307,17 +307,26 @@ function packet() {
     return {version: 3, session: session.session, mode: state.mode, groups: [...state.groups], rows, colors, executor: state.executor.trim(), fade: Number(state.fade), repairId: state.layoutId, ...layoutSettings.packet()};
 }
 
-async function saveConfiguration(operation) {
+// What the page tells the user after downloading each kind of request.
+const savedMessages = {
+    delete: ['Deletion request saved', 'Deletion request downloaded. Return to MA2 and press OK to verify objects and review the final confirmation.'],
+    check: ['Check request saved', 'Check request downloaded. Return to MA2 and press OK to compare the objects.'],
+    fix: ['Choices saved', 'Choices downloaded. Return to MA2 and press OK to apply them.'],
+    default: ['Configuration saved', 'Download requested. Return to MA2 and press OK. Standard Downloads is checked automatically.'],
+};
+
+// createRequest builds and validates the packet; it throws the message to show.
+async function saveConfiguration(createRequest) {
     if (state.busy || state.ended) return;
     state.busy = true;
-    renderFooter();
+    if (!session.review) renderFooter();
     try {
         draft.assertCurrent();
-        const config = operation === 'delete' ? deletion.packet() : packet();
+        const request = createRequest();
         if (state.revision >= 20) throw Error('This session has 20 downloads. Start a new plugin session to continue.');
-        config.revision = ++state.revision;
+        request.revision = ++state.revision;
         try { sessionStorage.setItem('tppw-revision-' + session.session, String(state.revision)); } catch {}
-        const text = JSON.stringify(config, null, 2) + '\n';
+        const text = JSON.stringify(request, null, 2) + '\n';
         const url = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
         const link = h('a', {href: url, download: session.filename.replace(/\.json$/, `-r${state.revision}.json`)});
         document.body.append(link);
@@ -325,17 +334,17 @@ async function saveConfiguration(operation) {
         link.remove();
         draft.clear();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status(operation === 'delete'
-            ? 'Deletion request downloaded. Return to MA2 and press OK to verify objects and review the final confirmation.'
-            : 'Download requested. Return to MA2 and press OK. Standard Downloads is checked automatically.');
-        $('#saved-title').textContent = operation === 'delete' ? 'Deletion request saved' : 'Configuration saved';
+        const [title, message] = savedMessages[request.mode] || savedMessages.default;
+        status(message);
+        $('#saved-title').textContent = title;
         $('#saved-dialog').showModal();
         return true;
     } catch (error) {
         status(error.name === 'AbortError' ? 'Save cancelled. Your settings are still here.' : error.message || 'Save failed.', error.name !== 'AbortError');
     } finally {
         state.busy = false;
-        renderFooter();
+        if (session.review) objectReview.refresh();
+        else renderFooter();
     }
 }
 
@@ -345,15 +354,18 @@ $('#next').onclick = () => {
     if (availableSteps().at(-1) !== stepByName(state.step)) goNext();
     else if (!stepErrors(stepByName(state.step)).length) {
         const risk = riskSummary();
-        const save = () => saveConfiguration(state.mode === 'delete' ? 'delete' : undefined);
+        const save = () => saveConfiguration(deletion.active() ? deletion.packet : packet);
         if (risk) confirmRisk(risk).then(confirmed => { if (confirmed) save(); });
         else save();
     }
 };
-layoutSettings.initialize();
-columns.initialize();
-picker.initialize();
-renderStep();
-refresh();
-draft.initialize();
+if (session.review) objectReview.initialize();
+else {
+    layoutSettings.initialize();
+    columns.initialize();
+    picker.initialize();
+    renderStep();
+    refresh();
+    draft.initialize();
+}
 sessionWatch.initialize();

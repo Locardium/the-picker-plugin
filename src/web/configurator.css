@@ -1285,6 +1285,101 @@ ol {
     margin-top: 24px;
 }
 
+/* Review of changed objects: the wizard's columns make room for one list. */
+
+.app.reviewing {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        "header"
+        "content"
+        "footer";
+}
+
+.reviewing .steps, .reviewing .preview-column, .reviewing #back, .reviewing #step-count {
+    display: none;
+}
+
+.reviewing .footer-nav {
+    justify-content: flex-end;
+}
+
+.reviewing .step {
+    max-width: 1080px;
+    margin: 0 auto;
+}
+
+.review-kind {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.review-bulk {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.review-objects {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.review-object {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 12px 24px;
+    padding: 16px 0;
+}
+
+.review-object + .review-object {
+    border-top: 1px solid var(--line);
+}
+
+.review-object-text {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    overflow-wrap: anywhere;
+}
+
+.review-choices {
+    display: grid;
+    gap: 8px;
+}
+
+.review-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.review-choice:hover {
+    border-color: var(--muted);
+}
+
+.review-choice:has(:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.review-choice input {
+    min-height: 0;
+    margin: 4px 0 0;
+    accent-color: var(--accent);
+}
+
+.review-choice > span {
+    display: grid;
+}
+
 @media (prefers-reduced-motion: no-preference) {
     button {
         transition: background-color .15s, border-color .15s;
@@ -1348,7 +1443,7 @@ ol {
 }
 
 @media (max-width: 700px) {
-    .mode-cards, .fields, .groups-layout {
+    .mode-cards, .fields, .groups-layout, .review-object {
         grid-template-columns: 1fr;
     }
 

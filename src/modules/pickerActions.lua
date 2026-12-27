@@ -144,7 +144,7 @@ return {order=25, install=function(panel)
                 if #config.removed>0 then
                     -- Same safety rule as Delete: only objects the ownership record vouches for may be removed.
                     local ok,registry=pcall(panel.readOwnership,config.layout)
-                    if not ok then error('Groups can only be removed from pickers created with an ownership record. Use Delete and create a new picker.') end
+                    if not ok then error('Groups cannot be removed from this picker. Keep them, or create a new picker.\n'..tostring(registry),0) end
                     for _,item in ipairs(config.removed) do
                         assert(panel.sequenceOfOwnedExecutor(registry,item.executor),'Cannot identify the sequence of Group '..item.group..'. Removal is blocked.')
                     end
@@ -192,6 +192,7 @@ return {order=25, install=function(panel)
 
     function panel.run(repair)
         local config = panel.prepare(repair)
+        local mode = repair=='edit' and 'edit' or 'repair'
         local names = {}
         for row, id in ipairs(panel.groups) do names[#names + 1] = panel.rows and panel.rows[row].name or panel.name('Group', id) end
         local addedNames,removedNames={},{}
@@ -213,6 +214,19 @@ return {order=25, install=function(panel)
         panel.log('DECISION',(confirmed and 'Confirmed: ' or 'Cancelled: ')..text)
         if not confirmed then return end
         gma.cmd('SelectDrive 1')
+        if config.allowExisting then
+            config.verifiedOwnership,config.ownershipProblem=panel.resolveOwnership(config.layout,mode)
+            if #(config.removed or {})>0 then
+                if not config.verifiedOwnership then
+                    error('Groups cannot be removed from this picker. Nothing was changed.\n'..config.ownershipProblem,0)
+                end
+                for _,item in ipairs(config.removed) do
+                    if not panel.sequenceOfOwnedExecutor(config.verifiedOwnership,item.executor) then
+                        error('The executor or sequence of '..panel.name('Group',item.group)..' was kept apart from the picker, so the group cannot be removed. Nothing was changed.',0)
+                    end
+                end
+            end
+        end
         gma.cmd('BlindEdit On')
         -- One step per phase item buildPicker and the edit steps report; the bar is stopped right after the pcall.
         local columns = #palette
@@ -235,7 +249,7 @@ return {order=25, install=function(panel)
         local ownershipWarning=''
         if panel.finishOwnership then
             local recorded,result=pcall(panel.finishOwnership,config)
-            if not recorded then gma.feedback('The Picker Plugin ownership: '..tostring(result)) end
+            if not recorded then panel.warn('Ownership: '..tostring(result)) end
             if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.' end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout

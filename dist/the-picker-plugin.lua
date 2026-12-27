@@ -48,6 +48,10 @@ local function xmlEscape(value)
         :gsub('"', '&quot;'):gsub("'", '&apos;')
 end
 
+local function xmlUnescape(value)
+    return (tostring(value):gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&quot;', '"'):gsub('&apos;', "'"):gsub('&amp;', '&'))
+end
+
 local function quote(value)
     return '"' .. tostring(value):gsub('["\r\n]', ' ') .. '"'
 end
@@ -245,7 +249,7 @@ local function readExistingLayout(id)
         for offset=0,(rowCount+1)*count-1 do
             local object=handle('Macro 1.'..(macroStart+offset))
             local info=tostring(object and gma.show.property.get(object,'Info') or '')
-            assert(info==prefix or info:sub(1,#prefix+1)==prefix..' ','Picker macro ownership changed.')
+            assert(info==prefix or info:sub(1,#prefix+1)==prefix..' ','Macro '..(macroStart+offset)..' is missing or no longer belongs to this picker. Use Check & fix to recreate it.')
         end
         return config
     end
@@ -548,6 +552,7 @@ return {order=23,install=function(panel)
         end
         config.writeDefinition=true
         if mode=='repair' then
+            assert(not panel.graphicsKeptApart(config),'Some macros or images of this picker were kept apart. Use Edit, which builds new ones.')
             palette=definition.colors
             config.rgbColors={}
             config.cues={}
@@ -599,7 +604,7 @@ return {order=23,install=function(panel)
                 end
             end
         end
-        local newGraphics=#palette~=config.colorCount or config.groupsChanged==true
+        local newGraphics=#palette~=config.colorCount or config.groupsChanged==true or panel.graphicsKeptApart(config)
         for column,color in ipairs(palette) do
             if not definition.colors[column] or definition.colors[column].key~=color.key then newGraphics=true end
             if oldColumns[color.key] then
@@ -619,15 +624,6 @@ end)
 registerModule("deletion", function()
 -- Deletes a plugin-created picker after every object is verified against its ownership record.
 return {order=26,install=function(panel)
-    function panel.prepareDeletion(layout)
-        local registry=panel.readOwnership(layout)
-        local bar=startProgress('The Picker Plugin',#registry.records)
-        local ok,result=pcall(panel.verifyOwnership,registry,bar)
-        bar.stop()
-        if not ok then error(result,0) end
-        return result
-    end
-
     function panel.runDeletion(plan)
         local groups={Layout={},Sequence={},Executor={},Macro={},Image={}}
         for _,record in ipairs(plan.records) do
@@ -665,7 +661,7 @@ return {order=26,install=function(panel)
             bar.step('Deleting '..index..'/'..#ordered)
             -- Keep addresses typed and singular. Never delete a pool, range or page.
             local object=panel.snapshotOwnedObject(record.address)
-            assert(object.identity==record.identity and object.snapshot==record.snapshot,'Object changed during deletion. Deletion stopped.')
+            assert(object.identity==record.identity and panel.matchesRecord(current,record,object),'Object changed during deletion. Deletion stopped.')
             gma.cmd('Delete '..record.address..' /nc')
             assert(not handle(record.address),'Could not delete '..record.address..'. Deletion stopped.')
         end
@@ -833,6 +829,7 @@ return {order=21,install=function(panel)
         local times,previous=config.fadeTimes,config.previousLayout
         local count=#times
         local reuse=previous and previous.count==count
+            and not panel.keptApart(config.layout,'Macro 1.',previous.macro,count) and not panel.keptApart(config.layout,'Image ',previous.image,count+2)
         local macro=reuse and previous.macro or panel.findPickerRange('Macro',count)
         local image=reuse and previous.image or panel.findPickerRange('Image',count+2)
         if config.registerOwned and not reuse then
@@ -968,13 +965,23 @@ return {order=24,install=function(panel)
         return #value..'\n'..value
     end
 
-    function panel.readOwnership(layout)
-        assert(type(layout)=='number' and layout%1==0 and layout>=1 and layout<=objectLimit,'Invalid picker layout.')
-        local owner=gma.show.getvar('TPPW_DELETE_'..layout)
-        assert(owner,'This picker has no creation ownership record. Automatic deletion is blocked.')
-        local file=assert(io.open(ownerPath(owner),'rb'),'The ownership record is missing. Automatic deletion is blocked.')
+    -- MA2 adds a rendered copy of an image to its export once it has drawn it. It says nothing about the image
+    -- itself and is 60 times larger, so it is neither compared nor recorded.
+    local function withoutThumbnail(snapshot)
+        return (snapshot:gsub('%s*<Thumbnail>.-</Thumbnail>',''))
+    end
+
+    -- The file next to MA2's exports, or nil on a computer that did not create the picker.
+    local function readOwnerFile(owner)
+        local file=io.open(ownerPath(owner),'rb')
+        if not file then return nil end
         local data=file:read(maxBytes+1);file:close()
-        assert(data and #data<=maxBytes and data:sub(1,7)=='TPPWO1\n','Invalid ownership record.')
+        return data
+    end
+
+    local function parseOwnership(data,layout,owner)
+        local format=data and #data<=maxBytes and data:match('^TPPWO([12])\n')
+        assert(format,'Invalid ownership record.')
         local position=8
         local function read()
             local ending=data:find('\n',position,true)
@@ -986,17 +993,41 @@ return {order=24,install=function(panel)
             position=ending+length+1
             return data:sub(ending+1,ending+length)
         end
-        assert(read()==owner and read()==showIdentity() and read()==tostring(layout),'Ownership record belongs to another picker or show.')
+        assert(read()==owner,'Ownership record belongs to another picker.')
+        -- Save As keeps the show's draft id and only changes its file name. The renamed show still holds
+        -- these objects, and every one is compared with the record before anything is deleted.
+        local recordedShow=read():match('^[^/]*')
+        assert(recordedShow==showIdentity():match('^[^/]*') and read()==tostring(layout),'Ownership record belongs to another picker or show.')
         local count=tonumber(read())
         assert(count and count%1==0 and count>=1 and count<=1024,'Invalid ownership object count.')
         local records,seen={},{}
         for index=1,count do
             local record={address=read(),identity=read(),snapshot=read()}
             assert(validAddress(record.address) and not seen[record.address] and record.identity~='' and record.snapshot~='','Invalid owned object.')
+            if record.address:match('^Image ') then record.snapshot=withoutThumbnail(record.snapshot) end
             seen[record.address]=true;records[index]=record
         end
+        -- Version 2 adds the objects the user kept apart from the picker.
+        local kept={}
+        if format=='2' then
+            local total=tonumber(read())
+            assert(total and total%1==0 and total>=1 and total<=1024,'Invalid number of kept objects.')
+            for _=1,total do
+                local address=read()
+                assert(validAddress(address) and not seen[address],'Invalid kept object.')
+                kept[address]=true
+            end
+        end
         assert(position==#data+1 and seen['Layout '..layout],'Incomplete ownership record.')
-        return {layout=layout,owner=owner,records=records}
+        return {layout=layout,owner=owner,records=records,kept=kept}
+    end
+
+    function panel.readOwnership(layout)
+        assert(type(layout)=='number' and layout%1==0 and layout>=1 and layout<=objectLimit,'Invalid picker layout.')
+        local owner=gma.show.getvar('TPPW_DELETE_'..layout)
+        assert(owner,'This picker has no creation ownership record. Automatic deletion is blocked.')
+        local data=assert(readOwnerFile(owner),'The ownership record is missing. Automatic deletion is blocked.')
+        return parseOwnership(data,layout,owner)
     end
 
     function panel.snapshotOwnedObject(address)
@@ -1027,36 +1058,108 @@ return {order=24,install=function(panel)
         local tags={Layout={Group=true},Image={UserImage=true},Macro={Macro=true},Sequence={Sequ=true,Sequence=true},Executor={Exec=true,Executor=true}}
         assert(tag and tags[kind][tag],'Unexpected exported object type. Deletion is blocked.')
         assert(handle(address)==object,'Object identity changed during verification.')
+        if kind=='Image' then body=withoutThumbnail(body) end
         return {address=address,identity=tostring(object),snapshot=body}
     end
 
-    function panel.verifyOwnership(registry,progress)
+    -- Splits an exported image into its name (without the #N MA2 appends to copies), its pixels and the rest.
+    local function imageParts(snapshot)
+        local head,name,tail=snapshot:match('^(%s*<UserImage[^>]- name=")([^"]*)(".*)$')
+        local before,pixels,after=(tail or ''):match('^(.-<Image>)(.-)(</Image>.*)$')
+        if not pixels then return nil end
+        return (name:gsub('#%d+$','')),(pixels:gsub('%s+','')),head..before..after
+    end
+
+    -- Names and pixels of every image recorded for this picker: all a state image can ever show.
+    local function recordedImages(registry)
+        if registry.images then return registry.images end
+        local images={names={},pixels={}}
+        for _,record in ipairs(registry.records) do
+            if record.snapshot and record.address:match('^Image ') then
+                local name,pixels=imageParts(record.snapshot)
+                if name then images.names[name],images.pixels[pixels]=true,true end
+            end
+        end
+        registry.images=images
+        return images
+    end
+
+    -- Pressing a color or time button copies template images over the state images, which changes their
+    -- pixels, their names and the image names inside the layout. Everything else must match the record.
+    function panel.matchesRecord(registry,record,current)
+        if not record.snapshot then return false end
+        if current.snapshot==record.snapshot then return true end
+        local kind=record.address:match('^%a+')
+        if kind=='Macro' then
+            -- MA2 stamps the date whenever the Info text is written, also when an object is imported back.
+            local function withoutDate(snapshot) return (snapshot:gsub('(<Info) date="[^"]*"','%1')) end
+            return withoutDate(current.snapshot)==withoutDate(record.snapshot)
+        elseif kind=='Image' then
+            local _,_,recordedRest=imageParts(record.snapshot)
+            local name,pixels,rest=imageParts(current.snapshot)
+            local images=recordedImages(registry)
+            return name~=nil and rest==recordedRest and images.names[name]==true and images.pixels[pixels]==true
+        elseif kind=='Layout' then
+            local function withoutImageNames(snapshot) return (snapshot:gsub('(<image[^>]- name=")[^"]*"','%1"')) end
+            return withoutImageNames(current.snapshot)==withoutImageNames(record.snapshot)
+        end
+        return false
+    end
+
+    -- Compares every object with its record. Returns one entry per object that is missing, changed or unreadable.
+    function panel.findMismatches(registry,progress)
+        local problems={}
         for index,record in ipairs(registry.records) do
             if progress then progress.step('Verifying ownership '..index..'/'..#registry.records) end
-            local current=panel.snapshotOwnedObject(record.address)
-            assert(current.identity==record.identity and current.snapshot==record.snapshot,
-                record.address..' changed or was replaced. Nothing will be deleted.')
+            if not handle(record.address) then problems[#problems+1]={record=record,status='missing'}
+            else
+                local ok,current=pcall(panel.snapshotOwnedObject,record.address)
+                if not ok then problems[#problems+1]={record=record,status='unreadable',reason=tostring(current)}
+                elseif not panel.matchesRecord(registry,record,current) then problems[#problems+1]={record=record,status='changed',current=current}
+                -- Handles are only compared within this run: a reloaded show may hand out different ones.
+                else record.identity=current.identity end
+            end
         end
+        return problems
+    end
+
+    function panel.describeMismatches(problems)
+        local lines={}
+        for index=1,math.min(#problems,8) do
+            local problem=problems[index]
+            lines[index]=problem.record.address..(problem.status=='missing' and ' is missing.'
+                or problem.status=='changed' and ' was changed or replaced.' or ' could not be read: '..problem.reason)
+        end
+        if #problems>8 then lines[#lines+1]='... and '..(#problems-8)..' more.' end
+        return #problems..' object'..(#problems==1 and ' does' or 's do')..' not match what the plugin created:\n'..table.concat(lines,'\n')
+    end
+
+    function panel.verifyOwnership(registry,progress)
+        local problems=panel.findMismatches(registry,progress)
+        if #problems>0 then error('Nothing will be deleted. '..panel.describeMismatches(problems),0) end
         return registry
+    end
+
+    -- Edit and Repair write over the picker's macros and images, but never over one the user kept apart in a review.
+    function panel.keptApart(layout,prefix,first,count)
+        local ok,registry=pcall(panel.readOwnership,layout)
+        if not ok then return false end
+        for offset=0,count-1 do if registry.kept[prefix..(first+offset)] then return true end end
+        return false
+    end
+
+    function panel.graphicsKeptApart(config)
+        return panel.keptApart(config.layout,'Macro 1.',config.macro,(config.rowCount+1)*config.colorCount)
+            or panel.keptApart(config.layout,'Image ',config.image,(config.rowCount+3)*config.colorCount)
     end
 
     function panel.beginOwnership(config)
         local registry
         if config.allowExisting then
-            local ok,result=pcall(function()
-                local record=panel.readOwnership(config.layout)
-                local bar=startProgress('The Picker Plugin',#record.records)
-                local checked,verified=pcall(panel.verifyOwnership,record,bar)
-                bar.stop()
-                if not checked then error(verified,0) end
-                return verified
-            end)
-            if not ok then
-                gma.feedback('The Picker Plugin ownership: '..tostring(result))
-                return -- Never adopt objects from an older or modified picker.
-            end
-            registry=result
-        else registry={layout=config.layout,records={}} end
+            -- panel.run resolved it just before; without a verified record nothing is adopted.
+            registry=config.verifiedOwnership
+            if not registry then return end
+        else registry={layout=config.layout,records={},kept={}} end
         -- Edit deletes and moves records, so "already registered" is read from the live list.
         config.registerOwned=function(address)
             assert(validAddress(address),'Invalid new picker object.')
@@ -1065,6 +1168,7 @@ return {order=24,install=function(panel)
             end
             assert(not handle(address),'Refusing to register a pre-existing object: '..address)
             registry.records[#registry.records+1]={address=address}
+            registry.kept[address]=nil
         end
         if not config.allowExisting then
             config.registerOwned('Layout '..config.layout)
@@ -1100,7 +1204,11 @@ return {order=24,install=function(panel)
         for index,record in ipairs(registry.records) do
             if record.address==address then
                 local previous=registry.records[index-1]
-                if previous and previous.address:match('^Sequence %d+$') then return previous.address end
+                -- A review can take one of the two out of the record, leaving another row's sequence in front.
+                local assigned=record.snapshot and record.snapshot:match('<Assignment.-<No>%d+</No>%s*<No>%d+</No>%s*<No>(%d+)</No>')
+                if previous and previous.address:match('^Sequence %d+$') and (not record.snapshot or previous.address=='Sequence '..tostring(assigned)) then
+                    return previous.address
+                end
                 return nil
             end
         end
@@ -1120,7 +1228,7 @@ return {order=24,install=function(panel)
         local record=registry.records[index]
         if not trusted then
             local current=panel.snapshotOwnedObject(address)
-            assert(current.identity==record.identity and current.snapshot==record.snapshot,address..' changed since it was verified. Deletion stopped.')
+            assert(current.identity==record.identity and panel.matchesRecord(registry,record,current),address..' changed since it was verified. Deletion stopped.')
         end
         gma.cmd('Delete '..address..' /nc')
         assert(not handle(address),'Could not delete '..address..'. Deletion stopped.')
@@ -1157,29 +1265,49 @@ return {order=24,install=function(panel)
     function panel.finishOwnership(config)
         if not config.ownership then return false end
         local registry=config.ownership
-        local owner=token()
-        local data={'TPPWO1\n',field(owner),field(showIdentity()),field(config.layout),field(#registry.records)}
         local bar=startProgress('The Picker Plugin',#registry.records)
         local read,problem=pcall(function()
             for index,record in ipairs(registry.records) do
                 bar.step('Saving ownership record '..index..'/'..#registry.records)
                 local current=panel.snapshotOwnedObject(record.address)
                 assert(not record.identity or current.identity==record.identity,'Object was replaced during the build. Ownership was not refreshed.')
-                data[#data+1]=field(current.address)..field(current.identity)..field(current.snapshot)
+                record.identity,record.snapshot=current.identity,current.snapshot
             end
         end)
         bar.stop()
         if not read then error(problem,0) end
-        data=table.concat(data)
+        panel.saveOwnership(registry)
+        return true
+    end
+
+    local function recordText(registry,owner)
+        local kept={}
+        for address in pairs(registry.kept) do kept[#kept+1]=address end
+        table.sort(kept)
+        local data={#kept>0 and 'TPPWO2\n' or 'TPPWO1\n',field(owner),field(showIdentity()),field(registry.layout),field(#registry.records)}
+        for _,record in ipairs(registry.records) do
+            data[#data+1]=field(record.address)..field(record.identity)..field(record.snapshot)
+        end
+        if #kept>0 then
+            data[#data+1]=field(#kept)
+            for _,address in ipairs(kept) do data[#data+1]=field(address) end
+        end
+        return table.concat(data)
+    end
+
+    -- Writes the registry to a new file and points the show at it; earlier files are left alone.
+    function panel.saveOwnership(registry)
+        local owner=token()
+        local data=recordText(registry,owner)
         assert(#data<=maxBytes,'Ownership record is too large. Automatic deletion remains unavailable.')
         local path=ownerPath(owner)
         local existing=io.open(path,'rb')
         if existing then existing:close();error('Ownership file already exists. No file was replaced.') end
         local file=assert(io.open(path,'wb'))
         local written,reason=file:write(data);file:close();assert(written,reason)
-        gma.cmd('SetVar $TPPW_DELETE_'..config.layout..' = '..quote(owner))
-        assert(gma.show.getvar('TPPW_DELETE_'..config.layout)==owner,'Could not save the ownership identifier.')
-        return true
+        gma.cmd('SetVar $TPPW_DELETE_'..registry.layout..' = '..quote(owner))
+        assert(gma.show.getvar('TPPW_DELETE_'..registry.layout)==owner,'Could not save the ownership identifier.')
+        registry.owner=owner
     end
 
     function panel.deletableLayoutsJson()
@@ -1383,7 +1511,7 @@ return {order=25, install=function(panel)
                 if #config.removed>0 then
                     -- Same safety rule as Delete: only objects the ownership record vouches for may be removed.
                     local ok,registry=pcall(panel.readOwnership,config.layout)
-                    if not ok then error('Groups can only be removed from pickers created with an ownership record. Use Delete and create a new picker.') end
+                    if not ok then error('Groups cannot be removed from this picker. Keep them, or create a new picker.\n'..tostring(registry),0) end
                     for _,item in ipairs(config.removed) do
                         assert(panel.sequenceOfOwnedExecutor(registry,item.executor),'Cannot identify the sequence of Group '..item.group..'. Removal is blocked.')
                     end
@@ -1431,6 +1559,7 @@ return {order=25, install=function(panel)
 
     function panel.run(repair)
         local config = panel.prepare(repair)
+        local mode = repair=='edit' and 'edit' or 'repair'
         local names = {}
         for row, id in ipairs(panel.groups) do names[#names + 1] = panel.rows and panel.rows[row].name or panel.name('Group', id) end
         local addedNames,removedNames={},{}
@@ -1452,6 +1581,19 @@ return {order=25, install=function(panel)
         panel.log('DECISION',(confirmed and 'Confirmed: ' or 'Cancelled: ')..text)
         if not confirmed then return end
         gma.cmd('SelectDrive 1')
+        if config.allowExisting then
+            config.verifiedOwnership,config.ownershipProblem=panel.resolveOwnership(config.layout,mode)
+            if #(config.removed or {})>0 then
+                if not config.verifiedOwnership then
+                    error('Groups cannot be removed from this picker. Nothing was changed.\n'..config.ownershipProblem,0)
+                end
+                for _,item in ipairs(config.removed) do
+                    if not panel.sequenceOfOwnedExecutor(config.verifiedOwnership,item.executor) then
+                        error('The executor or sequence of '..panel.name('Group',item.group)..' was kept apart from the picker, so the group cannot be removed. Nothing was changed.',0)
+                    end
+                end
+            end
+        end
         gma.cmd('BlindEdit On')
         -- One step per phase item buildPicker and the edit steps report; the bar is stopped right after the pcall.
         local columns = #palette
@@ -1474,7 +1616,7 @@ return {order=25, install=function(panel)
         local ownershipWarning=''
         if panel.finishOwnership then
             local recorded,result=pcall(panel.finishOwnership,config)
-            if not recorded then gma.feedback('The Picker Plugin ownership: '..tostring(result)) end
+            if not recorded then panel.warn('Ownership: '..tostring(result)) end
             if not recorded or not result then ownershipWarning=' Automatic deletion is unavailable: no complete verified ownership record.' end
         end
         panel.repairId, panel.lastPickerId = config.layout, config.layout
@@ -1483,6 +1625,222 @@ return {order=25, install=function(panel)
         panel.refreshInventory(); panel.saveSettings(); panel.render()
     end
 
+end}
+end)
+registerModule("review", function()
+-- Objects that no longer match a picker's ownership record: what changed, which choices apply, and applying them.
+return {order=27,install=function(panel)
+    -- Edit and Repair always rebuild these, so they cannot promise to leave a change alone.
+    local rebuilt={Macro=true,Image=true,Layout=true}
+
+    local function kindOf(address) return address:match('^%a+') end
+
+    local function nameOf(snapshot)
+        return xmlUnescape(snapshot:match('^%s*<[%a_]+[^>]-%sname="([^"]*)"') or '')
+    end
+
+    local function count(text,pattern)
+        local _,total=text:gsub(pattern,'')
+        return total
+    end
+
+    local function cues(snapshot)
+        local found,order={},{}
+        for index,body in snapshot:gmatch('<Cue%sindex="(%d+)"[^>]*>(.-)</Cue>') do
+            local name=body:match('<CuePart[^>]-%sname="([^"]*)"')
+            found[index]={body=body,label=name and xmlUnescape(name) or 'Cue '..index};order[#order+1]=index
+        end
+        return found,order
+    end
+
+    local function listed(title,names)
+        local shown=table.concat(names,', ',1,math.min(#names,5))
+        return title..': '..shown..(#names>5 and ' and '..(#names-5)..' more' or '')
+    end
+
+    local describe={}
+
+    function describe.Macro(old,new)
+        local details={}
+        local function lines(snapshot)
+            local result={}
+            for text in snapshot:gmatch('<text>(.-)</text>') do result[#result+1]=text end
+            return table.concat(result,'\n')
+        end
+        if lines(old)~=lines(new) then details[1]='Its commands were edited' end
+        return details
+    end
+
+    function describe.Image(old,new)
+        local function pixels(snapshot) return (snapshot:match('<Image>(.-)</Image>') or ''):gsub('%s+','') end
+        return {pixels(old)~=pixels(new) and 'Its picture was replaced' or 'Its name or properties were changed'}
+    end
+
+    function describe.Layout(old,new)
+        local before,after=count(old,'<LayoutCObject%s'),count(new,'<LayoutCObject%s')
+        if before~=after then return {before..' buttons became '..after} end
+        return {'Buttons or labels were moved or edited'}
+    end
+
+    function describe.Sequence(old,new)
+        local before,oldOrder=cues(old)
+        local after,newOrder=cues(new)
+        local edited,added,removed,details={},{},{},{}
+        for _,index in ipairs(oldOrder) do
+            if not after[index] then removed[#removed+1]=before[index].label
+            elseif after[index].body~=before[index].body then edited[#edited+1]=before[index].label end
+        end
+        for _,index in ipairs(newOrder) do if not before[index] then added[#added+1]=after[index].label end end
+        if #edited>0 then details[#details+1]=listed('Edited cues',edited) end
+        if #added>0 then details[#details+1]=listed('Added cues',added) end
+        if #removed>0 then details[#details+1]=listed('Removed cues',removed) end
+        return details
+    end
+
+    function describe.Executor(old,new)
+        local function assigned(snapshot) return xmlUnescape(snapshot:match('<Assignment%sname="([^"]*)"') or 'nothing') end
+        if assigned(old)~=assigned(new) then return {'Now runs '..assigned(new)..' instead of '..assigned(old)} end
+        return {'Its options or buttons were changed'}
+    end
+
+    local function detailsOf(problem)
+        if problem.status=='missing' then return {'It is no longer in the show'} end
+        if problem.status=='unreadable' then return {problem.reason} end
+        local old,new=problem.record.snapshot,problem.current.snapshot
+        local details=describe[kindOf(problem.record.address)](old,new)
+        -- Images are renamed by every button press, so only their picture says something.
+        if kindOf(problem.record.address)~='Image' and nameOf(old)~=nameOf(new) then table.insert(details,1,'Renamed to '..nameOf(new)) end
+        if #details==0 then details[1]='Its properties were changed' end
+        return details
+    end
+
+    -- accept: the change becomes part of the picker. recreate: rebuilt from the record.
+    -- release: left in the show and no longer managed by the plugin.
+    local function actionsFor(problem,context)
+        local kind,status=kindOf(problem.record.address),problem.status
+        local building=context=='edit' or context=='repair'
+        local actions={}
+        if status=='changed' then actions[1]='accept' end
+        if rebuilt[kind] and (status=='changed' and context=='check' or status=='missing' and context~='delete') then actions[#actions+1]='recreate' end
+        if kind~='Layout' and not (building and rebuilt[kind]) then actions[#actions+1]='release' end
+        return actions
+    end
+
+    -- Runs inside a browser session created by modules/session.lua. Returns decisions by address, or nil if cancelled.
+    local function ask(layout,context,problems)
+        local objects={}
+        for index,problem in ipairs(problems) do
+            objects[index]={address=problem.record.address,name=nameOf(problem.record.snapshot),status=problem.status,
+                details=detailsOf(problem),actions=actionsFor(problem,context)}
+            if #objects[index].actions==0 then
+                panel.inform('ERROR',problem.record.address..' cannot be settled here. Use Check & fix on this picker first.')
+                return nil
+            end
+        end
+        local packet=panel.askReview({layout=layout,context=context,objects=objects})
+        if not packet then return nil end
+        local decisions={}
+        for _,decision in ipairs(packet.decisions) do decisions[decision.address]=decision.action end
+        return decisions
+    end
+
+    function panel.validateDecisions(decisions,review)
+        assert(type(decisions)=='table' and #decisions==#review.objects,'Choose what to do with every object.')
+        for index,object in ipairs(review.objects) do
+            local decision=decisions[index]
+            assert(type(decision)=='table' and decision.address==object.address,'The decisions do not match the reviewed objects.')
+            for key in pairs(decision) do assert(key=='address' or key=='action','Unexpected decision field.') end
+            local allowed=false
+            for _,action in ipairs(object.actions) do if action==decision.action then allowed=true end end
+            assert(allowed,'Choose a valid action for '..object.address..'.')
+        end
+    end
+
+    -- The record holds the exported object, so putting it back is importing that export again.
+    local function recreate(record)
+        local kind=kindOf(record.address)
+        local major,minor,stream=tostring(gma.show.getvar('VERSION') or ''):match('^(%d+)%.(%d+)%.(%d+)')
+        local header=major and xmlHeader:gsub('major_vers="%d+" minor_vers="%d+" stream_vers="%d+"',
+            'major_vers="'..major..'" minor_vers="'..minor..'" stream_vers="'..stream..'"') or xmlHeader
+        importXml('the-picker-plugin-restore.xml',header..record.snapshot..'</MA>',record.address,handle(record.address)~=nil,
+            kind=='Macro' and 'macros' or nil)
+    end
+
+    -- Returns the objects that could not be recreated. The registry only changes for decisions that worked.
+    function panel.applyDecisions(registry,problems,decisions)
+        local failed,released={},{}
+        for _,problem in ipairs(problems) do
+            local record=problem.record
+            local action=decisions[record.address]
+            if action=='accept' then
+                record.snapshot,record.identity=problem.current.snapshot,problem.current.identity
+            elseif action=='release' then
+                released[record]=true
+                if problem.status~='missing' then registry.kept[record.address]=true end
+            elseif action=='recreate' then
+                local ok,result=pcall(function()
+                    recreate(record)
+                    return panel.snapshotOwnedObject(record.address)
+                end)
+                if ok and panel.matchesRecord(registry,record,result) then record.snapshot,record.identity=result.snapshot,result.identity
+                else failed[#failed+1]=record.address..(ok and ' was imported but is not identical.' or ': '..tostring(result)) end
+            end
+        end
+        for index=#registry.records,1,-1 do
+            if released[registry.records[index]] then table.remove(registry.records,index) end
+        end
+        registry.images=nil
+        return failed
+    end
+
+    -- Verifies a picker and lets the user settle every difference. Returns the verified registry, or nil and
+    -- the reason. Nothing in the show changes unless the user chose to recreate an object.
+    function panel.resolveOwnership(layout,context)
+        local read,registry=pcall(panel.readOwnership,layout)
+        if not read then
+            panel.warn('Ownership: '..tostring(registry))
+            return nil,tostring(registry)
+        end
+        local reviewed=false
+        while true do
+            local bar=startProgress('The Picker Plugin',#registry.records)
+            local ok,problems=pcall(panel.findMismatches,registry,bar)
+            bar.stop()
+            if not ok then error(problems,0) end
+            if #problems==0 then return registry,nil,reviewed end
+            local summary=panel.describeMismatches(problems)
+            panel.warn('Layout '..layout..': '..summary)
+            local cancel=context=='check' and 'Cancel leaves everything as it is.'
+                or context=='delete' and 'Cancel stops. Nothing will be deleted.'
+                or 'Cancel continues without them: groups cannot be removed and the picker cannot be deleted automatically.'
+            if not gma.gui.confirm('The Picker Plugin - review objects',summary..'\n\nPress OK to review them in the browser. '..cancel) then
+                panel.log('DECISION','Layout '..layout..': review cancelled.')
+                return nil,summary
+            end
+            local decisions=ask(layout,context,problems)
+            if not decisions then return nil,summary end
+            for _,problem in ipairs(problems) do
+                local address=problem.record.address
+                panel.log('DECISION',address..' '..decisions[address]..': '..table.concat(detailsOf(problem),'; '))
+            end
+            gma.cmd('SelectDrive 1')
+            local failed=panel.applyDecisions(registry,problems,decisions)
+            assert(#registry.records>0,'The ownership record is empty.')
+            panel.saveOwnership(registry)
+            reviewed=true
+            if #failed>0 then
+                panel.log('ERROR','Could not recreate:\n'..table.concat(failed,'\n'))
+                gma.gui.msgbox('The Picker Plugin','Could not recreate:\n'..table.concat(failed,'\n',1,math.min(#failed,8)))
+            end
+        end
+    end
+
+    function panel.checkPicker(layout)
+        local registry,reason,reviewed=panel.resolveOwnership(layout,'check')
+        panel.inform(registry and 'RESULT' or 'ERROR',registry and 'Layout '..layout..': '..(reviewed and 'your choices were applied. ' or '')
+            ..'All '..#registry.records..' objects match. Save the show to keep the result.'
+            or 'Layout '..layout..' still has objects that do not match.\n'..reason)
+    end
 end}
 end)
 registerModule("rows", function()
@@ -2890,6 +3248,101 @@ ol {
     margin-top: 24px;
 }
 
+/* Review of changed objects: the wizard's columns make room for one list. */
+
+.app.reviewing {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        "header"
+        "content"
+        "footer";
+}
+
+.reviewing .steps, .reviewing .preview-column, .reviewing #back, .reviewing #step-count {
+    display: none;
+}
+
+.reviewing .footer-nav {
+    justify-content: flex-end;
+}
+
+.reviewing .step {
+    max-width: 1080px;
+    margin: 0 auto;
+}
+
+.review-kind {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.review-bulk {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.review-objects {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.review-object {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 12px 24px;
+    padding: 16px 0;
+}
+
+.review-object + .review-object {
+    border-top: 1px solid var(--line);
+}
+
+.review-object-text {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    overflow-wrap: anywhere;
+}
+
+.review-choices {
+    display: grid;
+    gap: 8px;
+}
+
+.review-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.review-choice:hover {
+    border-color: var(--muted);
+}
+
+.review-choice:has(:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.review-choice input {
+    min-height: 0;
+    margin: 4px 0 0;
+    accent-color: var(--accent);
+}
+
+.review-choice > span {
+    display: grid;
+}
+
 @media (prefers-reduced-motion: no-preference) {
     button {
         transition: background-color .15s, border-color .15s;
@@ -2953,7 +3406,7 @@ ol {
 }
 
 @media (max-width: 700px) {
-    .mode-cards, .fields, .groups-layout {
+    .mode-cards, .fields, .groups-layout, .review-object {
         grid-template-columns: 1fr;
     }
 
@@ -3132,7 +3585,7 @@ ol {
     <aside class="preview-column" aria-label="Layout preview">
         <h2><span id="preview-title">Layout preview</span> <span class="info" tabindex="0" role="note" data-tip="The final picker uses your original images. ALL changes supported rows only; unavailable colors leave the other rows unchanged." aria-label="The final picker uses your original images. ALL changes supported rows only; unavailable colors leave the other rows unchanged." data-tip-side="right" data-tip-pos="below">i</span></h2>
         <div id="preview" class="preview"><div class="preview-canvas"><div id="color-preview"></div><div id="time-preview" class="time-preview" aria-label="Fade buttons preview"></div></div></div>
-        <p id="preview-empty" class="note" hidden>Nothing to preview while deleting a picker.</p>
+        <p id="preview-empty" class="note" hidden>Nothing to preview for this operation.</p>
         <section id="side-panel" class="side-panel" hidden></section>
     </aside>
     <footer class="app-footer">
@@ -3341,6 +3794,7 @@ const columns = (() => {
     return {initialize, render, edit, selected, css};
 })();
 
+// Delete and Check & fix both start from the picker's creation record.
 const deletion = (() => {
     function canDelete(id) {
         return (session.deletableLayouts || []).includes(id) && session.layouts.some(layout => layout.id === id);
@@ -3349,12 +3803,15 @@ const deletion = (() => {
     function packet() {
         const id = state.deleteId;
         if (!Number.isInteger(id) || !canDelete(id)) {
-            throw Error('This picker has no verified creation ownership record. Deletion is blocked.');
+            throw Error('This picker has no creation ownership record, so it cannot be checked or deleted.');
         }
-        return {version: 3, session: session.session, mode: 'delete', repairId: id};
+        return {version: 3, session: session.session, mode: state.mode, repairId: id};
     }
 
-    return {canDelete, packet};
+    // Modes that only choose a picker: MA2 does the rest, so there are no groups, colors or preview.
+    const active = () => state.mode === 'delete' || state.mode === 'check';
+
+    return {canDelete, packet, active};
 })();
 
 const $ = selector => document.querySelector(selector);
@@ -3426,8 +3883,8 @@ const draft = (() => {
 
     function flush() {
         clearTimeout(timer); timer = 0;
-        // A deletion request has no draft; keep whatever draft the other modes saved.
-        if (!ready || !storage || !dirty || pending || state.mode === 'delete') return;
+        // Delete and Check have no draft; keep whatever draft the other modes saved.
+        if (!ready || !storage || !dirty || pending || deletion.active()) return;
         try {
             assertCurrent();
             storage.setItem(storageKey, JSON.stringify({version: 1, showId: session.showId, data: snapshot()}));
@@ -3694,6 +4151,112 @@ const layoutSettings = (() => {
     return {initialize, load, addTime, removeTime, reset, renderPreview, check, packet, gaps, snapshot, validateSnapshot, restore};
 })();
 
+// Page shown instead of the wizard when MA2 finds picker objects that differ from what the plugin created.
+const objectReview = (() => {
+    const kinds = {Layout: 'Layout', Executor: 'Executors', Sequence: 'Sequences', Macro: 'Macros', Image: 'Images'};
+    const statuses = {changed: 'Changed', missing: 'Missing', unreadable: 'Unreadable'};
+    const intros = {
+        check: 'Nothing changes until you apply your choices.',
+        edit: 'Settle these before MA2 applies your edit.',
+        repair: 'Settle these before MA2 repairs the picker.',
+        delete: 'Settle these before the picker is deleted. MA2 asks for a final confirmation afterwards.',
+    };
+    const choices = new Map();
+
+    const kindOf = object => object.address.split(' ')[0];
+    // Edit and Repair build these again every time, so a hand-made change to them does not last.
+    const rebuilt = object => ['Layout', 'Macro', 'Image'].includes(kindOf(object));
+
+    // What an action means depends on the object and on what MA2 does next, so the text says the outcome.
+    function describeAction(object, action) {
+        const deleting = session.review.context === 'delete';
+        if (action === 'recreate') return ['Recreate', 'Put it back as the plugin made it. Your change is lost.'];
+        if (action === 'release') {
+            if (object.status === 'missing') return ['Forget it', 'It stays out of the show and the plugin stops looking for it.'];
+            return ['Keep it apart', 'It stays in the show as it is. Delete will not remove it.'];
+        }
+        if (deleting) return ['Delete it anyway', 'It is deleted with the picker, including your change.'];
+        if (rebuilt(object) && session.review.context !== 'check') return ['Replace it', 'MA2 rebuilds it now. Your change is lost.'];
+        return ['Accept change', rebuilt(object) ? 'Your version stays until the next Edit or Repair, which rebuilds it.' : 'Your version becomes part of the picker.'];
+    }
+
+    function objectRow(object) {
+        const name = `choice-${object.address}`;
+        return h('li', {class: 'review-object'},
+            h('div', {class: 'review-object-text'},
+                h('strong', null, object.name || object.address),
+                h('span', {class: 'caption'}, `${object.name ? `${object.address} \xb7 ` : ''}${statuses[object.status]}`),
+                object.details.map(detail => h('span', null, detail))),
+            h('div', {class: 'review-choices', role: 'radiogroup', 'aria-label': `What to do with ${object.address}`}, object.actions.map(action => {
+                const [title, effect] = describeAction(object, action);
+                return h('label', {class: 'review-choice'},
+                    h('input', {type: 'radio', name, checked: choices.get(object.address) === action,
+                        onchange: () => { choices.set(object.address, action); choose(); }}),
+                    h('span', null, h('strong', null, title), h('span', {class: 'caption'}, effect)));
+            })));
+    }
+
+    // One button per action every object of the group offers with the same meaning.
+    function bulkButtons(objects) {
+        if (objects.length < 2) return null;
+        const titles = new Map();
+        for (const object of objects) {
+            for (const action of object.actions) {
+                const [title] = describeAction(object, action);
+                titles.set(title, [...(titles.get(title) || []), [object, action]]);
+            }
+        }
+        const shared = [...titles].filter(([, entries]) => entries.length > 1);
+        return h('div', {class: 'review-bulk'}, shared.map(([title, entries]) => h('button', {type: 'button', class: 'ghost', onclick: () => {
+            for (const [object, action] of entries) choices.set(object.address, action);
+            render();
+        }}, `${title}: ${entries.length === objects.length ? 'all' : `${entries.length} of ${objects.length}`}`)));
+    }
+
+    function render() {
+        const {layout, context, objects} = session.review;
+        $('#step').replaceChildren(
+            h('div', {class: 'step-heading'}, h('h2', null, `Layout ${layout}: ${objects.length} object${objects.length === 1 ? '' : 's'} to review`)),
+            h('p', null, `${objects.length === 1 ? 'This object is' : 'These objects are'} different from what the plugin created. ${intros[context]}`),
+            ...Object.entries(kinds).map(([kind, title]) => {
+                const group = objects.filter(object => kindOf(object) === kind);
+                return group.length ? h('section', {class: 'panel'},
+                    h('div', {class: 'review-kind'}, h('h3', null, title), bulkButtons(group)),
+                    h('ul', {class: 'review-objects'}, group.map(objectRow))) : '';
+            }));
+        choose();
+    }
+
+    function refresh() {
+        const pending = session.review.objects.length - choices.size;
+        $('#next').disabled = state.busy || state.ended || pending > 0;
+    }
+
+    // Choosing replaces whatever message was showing; refresh alone keeps the one from saving.
+    function choose() {
+        const pending = session.review.objects.length - choices.size;
+        status(pending ? `${pending} left to choose.` : '');
+        refresh();
+    }
+
+    function packet() {
+        return {version: 3, session: session.session, mode: 'fix',
+            decisions: session.review.objects.map(object => ({address: object.address, action: choices.get(object.address)}))};
+    }
+
+    function initialize() {
+        $('.app').classList.add('reviewing');
+        $('.title-sub').textContent = '/ Review objects';
+        $('#next').textContent = 'Apply choices';
+        $('#next').onclick = () => saveConfiguration(packet);
+        // With a single possible outcome there is nothing to decide.
+        for (const object of session.review.objects) if (object.actions.length === 1) choices.set(object.address, object.actions[0]);
+        render();
+    }
+
+    return {initialize, refresh};
+})();
+
 const picker = (() => {
     const color = {h: 36, s: 1, v: 1};
     const clamp = value => Math.max(0, Math.min(1, value));
@@ -3869,7 +4432,8 @@ const sessionWatch = (() => {
         const dialog = $('#ended-dialog');
         dialog.oncancel = event => event.preventDefault();
         if (!dialog.open) dialog.showModal();
-        refresh();
+        if (session.review) objectReview.refresh();
+        else refresh();
     }
 
     async function check() {
@@ -3955,6 +4519,8 @@ function deletionSummary() {
         {id: 'edit', title: 'Edit existing', subtitle: 'Change a saved picker', icon: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'},
         {id: 'repair', title: 'Repair existing', subtitle: 'Rebuild links, keep cues',
             icon: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.1-.6-.6-2.1z'},
+        {id: 'check', title: 'Check & fix', subtitle: 'Review objects changed by hand',
+            icon: 'M9 11l3 3 8-8M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10'},
         {id: 'delete', title: 'Delete existing', subtitle: 'Remove a picker and its objects', destructive: true,
             icon: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3'},
     ];
@@ -3964,6 +4530,7 @@ function deletionSummary() {
         if (mode === 'edit' && !session.layouts.some(layout => hasDefinition(layout.id))) return 'No picker with a saved definition.';
         if (mode === 'repair' && !session.layouts.length) return 'No existing picker found.';
         if (mode === 'delete' && !session.layouts.some(layout => deletion.canDelete(layout.id))) return 'No picker has a creation record to delete.';
+        if (mode === 'check' && !session.layouts.some(layout => deletion.canDelete(layout.id))) return 'No picker has a creation record to check.';
         return null;
     }
 
@@ -3975,7 +4542,7 @@ function deletionSummary() {
         if (mode === 'create' && (previous === 'edit' || previous === 'repair')) layoutSettings.load({fade: 0, fadeTimes: state.fadeTimes, spacing: state.spacing});
         if (mode === 'edit' && !hasDefinition(state.layoutId)) state.layoutId = session.layouts.find(layout => hasDefinition(layout.id)).id;
         if (mode === 'create') changed({structure: true});
-        else if (mode === 'delete') {
+        else if (deletion.active()) {
             if (!deletion.canDelete(state.deleteId)) state.deleteId = initialDeleteId();
             changed({structure: true});
         } else loadExisting();
@@ -4020,12 +4587,22 @@ function deletionSummary() {
             : "Faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Change it to move this picker's executors."));
     }
 
+    function checkFields() {
+        const layouts = session.layouts.filter(layout => deletion.canDelete(layout.id));
+        return [
+            h('div', {class: 'fields'}, h('div', {class: 'field'},
+                labelRow('layout', 'Picker to check', 'Compares every object with what the plugin created. If something is different, a new page lists it and you choose what to do with each one.'),
+                layoutSelect(layouts, state.deleteId, id => { state.deleteId = id; changed({structure: true}); }, plainLabel))),
+            h('p', {class: 'note'}, 'Checking changes nothing. If objects differ, you decide what happens to each one before anything is applied.'),
+        ];
+    }
+
     function deleteFields() {
         const layouts = session.layouts.filter(layout => deletion.canDelete(layout.id));
         if (!layouts.length) return h('p', {class: 'note'}, 'No picker in this show has a complete creation record, so none can be deleted.');
         return [
             h('div', {class: 'fields'}, h('div', {class: 'field'},
-                labelRow('layout', 'Picker to delete', 'Only pickers with a complete creation ownership record can be deleted. MA2 verifies every object and asks for confirmation; any changed or unverifiable object blocks the deletion.'),
+                labelRow('layout', 'Picker to delete', 'Only pickers with a complete creation ownership record can be deleted. MA2 verifies every object, lets you review the ones that changed and asks for confirmation.'),
                 layoutSelect(layouts, state.deleteId, id => { state.deleteId = id; changed({structure: true}); }, plainLabel))),
             deletionSummary(),
             h('p', {class: 'note danger-text'}, "Can't be undone. Save your show first."),
@@ -4049,11 +4626,11 @@ function deletionSummary() {
             h('span', {class: 'radio-dot'})))),
             h('div', {class: 'panel'}, state.mode === 'create'
                 ? h('div', {class: 'fields'}, executorField('One executor per group: faders 1-90 or buttons 101-190, for example 100.1 or 100.101. All groups must fit in the same range. Missing pages are created; existing pages are kept.'))
-                : state.mode === 'delete' ? deleteFields() : existingFields()));
+                : state.mode === 'delete' ? deleteFields() : state.mode === 'check' ? checkFields() : existingFields()));
     }
 
     function errors() {
-        if (state.mode === 'delete') {
+        if (deletion.active()) {
             return deletion.canDelete(state.deleteId) ? [] : ['Choose a picker with a verified creation ownership record, or switch to another destination.'];
         }
         const messages = [executorError()].filter(Boolean);
@@ -4072,9 +4649,9 @@ function deletionSummary() {
         render,
         errors,
         summary: () => {
-            if (state.mode === 'delete') {
+            if (deletion.active()) {
                 const layout = session.layouts.find(item => item.id === state.deleteId);
-                return `Delete ${layout ? plainLabel(layout) : `Layout ${state.deleteId}`}`;
+                return `${state.mode === 'delete' ? 'Delete' : 'Check'} ${layout ? plainLabel(layout) : `Layout ${state.deleteId}`}`;
             }
             const executor = `Executor ${state.executor.trim()}`;
             if (state.mode === 'create') return `Create new · ${executor}`;
@@ -4484,7 +5061,7 @@ function deletionSummary() {
 
     // One warning per group, so eight rows never produce more than eight lines.
     function warnings() {
-        if (state.mode === 'repair' || state.mode === 'delete') return [];
+        if (state.mode === 'repair' || deletion.active()) return [];
         const byGroup = new Map();
         for (const {group, color} of disabledAssignments()) byGroup.set(group, [...(byGroup.get(group) || []), color]);
         return [...byGroup].map(([group, colors]) => {
@@ -4500,7 +5077,7 @@ function deletionSummary() {
         const row = (kind, icon, text, step) => h('li', {class: kind}, h('span', {class: 'mark', 'aria-hidden': 'true'}, icon), h('span', null, text), step && edit(step, 'Fix'));
         return h('section', {class: 'panel'}, h('h3', null, 'Validation'), h('ul', {class: 'validation-list'},
             list.length ? list.map(({step, message}) => row('invalid', '✗', message, step))
-                : row('valid', '✓', state.mode === 'delete' ? 'The picker can be deleted' : 'Groups and preset references validated'),
+                : row('valid', '✓', state.mode === 'delete' ? 'The picker can be deleted' : state.mode === 'check' ? 'The picker can be checked' : 'Groups and preset references validated'),
             warnings().map(text => row('warning', '⚠', text))));
     }
 
@@ -4510,7 +5087,8 @@ function deletionSummary() {
         $('#side-panel').replaceChildren(h('h3', null, 'After saving'), h('ol', {class: 'after-steps'},
             h('li', null, 'Return to grandMA2.'),
             h('li', null, 'Press OK to import the configuration.'),
-            h('li', null, deleting ? 'MA2 verifies every object and shows the final confirmation. Any changed or unverifiable object blocks the deletion.'
+            h('li', null, deleting ? 'MA2 verifies every object and shows the final confirmation. If some changed, you review them first.'
+                : state.mode === 'check' ? 'MA2 compares every object. If some changed, a new page opens to review them.'
                 : 'Verify the generated layout.')));
     }
 
@@ -4522,9 +5100,9 @@ function deletionSummary() {
             h('div', {class: 'step-heading'}, h('h2', null, 'Review & Save')),
             risk && h('div', {class: `warning-banner ${risk.kind}`, role: 'alert'}, risk.lines.map(line => h('p', null, line))),
             state.mode === 'repair' && h('div', {class: 'notice'}, h('p', null, 'Repair rebuilds the layout, macros, images, links and labels. It keeps the existing color cues, enabled colors and fade times.')),
-            deleting
+            deletion.active()
                 ? [h('article', {class: 'summary-card'}, h('div', {class: 'summary-text'}, h('strong', null, destination.title), h('span', null, destination.summary(state))), edit(destination, 'Edit')),
-                    deletionSummary()]
+                    deleting && deletionSummary()]
                 : h('div', {class: 'summary-cards'}, steps.filter(step => step.name !== 'review' && step.available(state)).map(step => h('article', {class: 'summary-card'},
                     h('div', {class: 'summary-text'}, h('strong', null, step.title), h('span', null, step.summary(state))), edit(step, 'Edit')))),
             validation(problems())));
@@ -4556,7 +5134,7 @@ function initialDeleteId() {
 
 // Every value the user can change lives here; the DOM only displays it.
 const state = {
-    mode: 'create', // create | edit | repair | delete
+    mode: 'create', // create | edit | repair | check | delete
     step: 'destination',
     visited: new Set(['destination']),
     groups: session.selected.filter(id => session.groups.some(group => group.id === id)),
@@ -4787,7 +5365,7 @@ function renderFooter() {
     const deleting = state.mode === 'delete';
     $('#back').disabled = state.busy || state.ended || list.indexOf(current) <= 0;
     $('#step-count').textContent = `Step ${steps.indexOf(current) + 1} of ${steps.length}`;
-    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : state.mode === 'repair' ? 'Repair picker' : 'Generate Color Picker';
+    $('#next').textContent = next ? `Next: ${next.title} →` : deleting ? 'Prepare deletion' : state.mode === 'check' ? 'Check picker' : state.mode === 'repair' ? 'Repair picker' : 'Generate Color Picker';
     $('#next').classList.toggle('primary', !(deleting && !next));
     $('#next').classList.toggle('danger', deleting && !next);
     $('#next').disabled = state.busy || state.ended || stepErrors(current).length > 0;
@@ -4799,11 +5377,11 @@ function renderStatus() {
 }
 
 function renderPreview() {
-    const deleting = state.mode === 'delete';
-    $('#preview-title').textContent = state.step === 'review' && !deleting ? 'Final layout' : 'Layout preview';
-    $('#preview').hidden = deleting;
-    $('#preview-empty').hidden = !deleting;
-    if (deleting) return;
+    const empty = deletion.active();
+    $('#preview-title').textContent = state.step === 'review' && !empty ? 'Final layout' : 'Layout preview';
+    $('#preview').hidden = empty;
+    $('#preview-empty').hidden = !empty;
+    if (empty) return;
     const spacing = layoutSettings.gaps();
     const rows = state.groups.length ? state.groups : [null];
     $('#color-preview').replaceChildren(...[...rows, 'ALL'].map(id => h('div', {
@@ -4849,17 +5427,26 @@ function packet() {
     return {version: 3, session: session.session, mode: state.mode, groups: [...state.groups], rows, colors, executor: state.executor.trim(), fade: Number(state.fade), repairId: state.layoutId, ...layoutSettings.packet()};
 }
 
-async function saveConfiguration(operation) {
+// What the page tells the user after downloading each kind of request.
+const savedMessages = {
+    delete: ['Deletion request saved', 'Deletion request downloaded. Return to MA2 and press OK to verify objects and review the final confirmation.'],
+    check: ['Check request saved', 'Check request downloaded. Return to MA2 and press OK to compare the objects.'],
+    fix: ['Choices saved', 'Choices downloaded. Return to MA2 and press OK to apply them.'],
+    default: ['Configuration saved', 'Download requested. Return to MA2 and press OK. Standard Downloads is checked automatically.'],
+};
+
+// createRequest builds and validates the packet; it throws the message to show.
+async function saveConfiguration(createRequest) {
     if (state.busy || state.ended) return;
     state.busy = true;
-    renderFooter();
+    if (!session.review) renderFooter();
     try {
         draft.assertCurrent();
-        const config = operation === 'delete' ? deletion.packet() : packet();
+        const request = createRequest();
         if (state.revision >= 20) throw Error('This session has 20 downloads. Start a new plugin session to continue.');
-        config.revision = ++state.revision;
+        request.revision = ++state.revision;
         try { sessionStorage.setItem('tppw-revision-' + session.session, String(state.revision)); } catch {}
-        const text = JSON.stringify(config, null, 2) + '\n';
+        const text = JSON.stringify(request, null, 2) + '\n';
         const url = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
         const link = h('a', {href: url, download: session.filename.replace(/\.json$/, `-r${state.revision}.json`)});
         document.body.append(link);
@@ -4867,17 +5454,17 @@ async function saveConfiguration(operation) {
         link.remove();
         draft.clear();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status(operation === 'delete'
-            ? 'Deletion request downloaded. Return to MA2 and press OK to verify objects and review the final confirmation.'
-            : 'Download requested. Return to MA2 and press OK. Standard Downloads is checked automatically.');
-        $('#saved-title').textContent = operation === 'delete' ? 'Deletion request saved' : 'Configuration saved';
+        const [title, message] = savedMessages[request.mode] || savedMessages.default;
+        status(message);
+        $('#saved-title').textContent = title;
         $('#saved-dialog').showModal();
         return true;
     } catch (error) {
         status(error.name === 'AbortError' ? 'Save cancelled. Your settings are still here.' : error.message || 'Save failed.', error.name !== 'AbortError');
     } finally {
         state.busy = false;
-        renderFooter();
+        if (session.review) objectReview.refresh();
+        else renderFooter();
     }
 }
 
@@ -4887,17 +5474,20 @@ $('#next').onclick = () => {
     if (availableSteps().at(-1) !== stepByName(state.step)) goNext();
     else if (!stepErrors(stepByName(state.step)).length) {
         const risk = riskSummary();
-        const save = () => saveConfiguration(state.mode === 'delete' ? 'delete' : undefined);
+        const save = () => saveConfiguration(deletion.active() ? deletion.packet : packet);
         if (risk) confirmRisk(risk).then(confirmed => { if (confirmed) save(); });
         else save();
     }
 };
-layoutSettings.initialize();
-columns.initialize();
-picker.initialize();
-renderStep();
-refresh();
-draft.initialize();
+if (session.review) objectReview.initialize();
+else {
+    layoutSettings.initialize();
+    columns.initialize();
+    picker.initialize();
+    renderStep();
+    refresh();
+    draft.initialize();
+}
 sessionWatch.initialize();
 
 </script>
@@ -4944,14 +5534,21 @@ sessionWatch.initialize();
     end
     function panel.validatePacket(packet,session)
         assert(type(packet)=='table','Invalid configuration.')
-        local allowed={version=true,session=true,mode=true,groups=true,presets=true,rows=true,executor=true,fade=true,repairId=true,colors=true,revision=true,fadeTimes=true,spacing=true}
+        if session.review then
+            assert(packet.version==3 and packet.mode=='fix' and packet.session==session.token,'This page only accepts the review of the picker objects.')
+            for key in pairs(packet) do assert(key=='version' or key=='session' or key=='mode' or key=='decisions' or key=='revision','Unexpected review field.') end
+            assert(type(packet.revision)=='number' and packet.revision%1==0 and packet.revision>=1 and packet.revision<=20,'Invalid configuration revision.')
+            panel.validateDecisions(packet.decisions,session.review)
+            return packet
+        end
+        local allowed={version=true,session=true,mode=true,groups=true,presets=true,rows=true,executor=true,fade=true,repairId=true,colors=true,revision=true,fadeTimes=true,spacing=true,fadeScope=true}
         for key in pairs(packet) do assert(allowed[key],'Unexpected configuration field: '..tostring(key)) end
         assert((packet.version==1 or packet.version==2 or packet.version==3) and packet.session==session.token,'This configuration belongs to another session. Save from the current HTML.')
         assert(packet.revision==nil or type(packet.revision)=='number' and packet.revision%1==0 and packet.revision>=0 and packet.revision<=20,'Invalid configuration revision.')
-        if packet.mode=='delete' then
-            assert(packet.version==3,'Invalid deletion configuration version.')
-            for key in pairs(packet) do assert(key=='version' or key=='session' or key=='mode' or key=='repairId' or key=='revision','Unexpected deletion field.') end
-            assert(type(packet.repairId)=='number' and packet.repairId%1==0 and packet.repairId>=1 and packet.repairId<=objectLimit,'Invalid deletion layout.')
+        if packet.mode=='delete' or packet.mode=='check' then
+            assert(packet.version==3,'Invalid configuration version for this operation.')
+            for key in pairs(packet) do assert(key=='version' or key=='session' or key=='mode' or key=='repairId' or key=='revision','Unexpected field for this operation.') end
+            assert(type(packet.repairId)=='number' and packet.repairId%1==0 and packet.repairId>=1 and packet.repairId<=objectLimit,'Invalid picker layout.')
             panel.readOwnership(packet.repairId)
             return packet
         end
@@ -4982,8 +5579,9 @@ sessionWatch.initialize();
             end
         end
         if best then
-            panel.resetPalette()
-            if best.version==3 and best.mode~='delete' then panel.useColors(best.colors) end
+            -- A review can run in the middle of an Edit, whose colors must survive it.
+            if best.mode~='fix' then panel.resetPalette() end
+            if best.version==3 and best.colors then panel.useColors(best.colors) end
             return best,nil,bestPath
         end
         return nil,reason or 'Configuration not found yet. Download the JSON, then press OK again.'
@@ -5000,7 +5598,22 @@ sessionWatch.initialize();
         end
         palette=activePalette
     end
-    function panel.exportSession()
+    local function stringsJson(values)
+        local list={}
+        for index,value in ipairs(values) do list[index]=panel.jsonString(value) end
+        return '['..table.concat(list,',')..']'
+    end
+    local function reviewJson(review)
+        local objects={}
+        for index,object in ipairs(review.objects) do
+            objects[index]='{"address":'..panel.jsonString(object.address)..',"name":'..panel.jsonString(object.name)
+                ..',"status":'..panel.jsonString(object.status)..',"details":'..stringsJson(object.details)
+                ..',"actions":'..stringsJson(object.actions)..'}'
+        end
+        return '{"layout":'..review.layout..',"context":'..panel.jsonString(review.context)..',"objects":['..table.concat(objects,',')..']}'
+    end
+    -- With `review` the page only shows those objects instead of the setup wizard.
+    function panel.exportSession(review)
         ThePickerPluginCounter=(ThePickerPluginCounter or 0)+1
         local token=tostring(os.time())..'-'..tostring(math.floor(os.clock()*1000000))..'-'..ThePickerPluginCounter
         local directory=tostring(gma.show.getvar('PATH'))..'/importexport'
@@ -5008,8 +5621,8 @@ sessionWatch.initialize();
         session.htmlPath=directory..'/the-picker-plugin.html'
         session.jsonPath=directory..'/'..session.filename
         session.directory=directory
+        session.review=review
         assert(not exists(session.jsonPath),'A configuration already exists for this session.')
-        local definitions=panel.definitionsJson()
         local showName=gma.show.getvar('SHOWFILE')
         showName=tostring(showName or '<unnamed>')
         local draftId=gma.show.getvar('TPPW_DRAFT_ID')
@@ -5022,13 +5635,18 @@ sessionWatch.initialize();
         local showId=directory..'/'..draftId..'/'..showName
         local data='{"version":3,"session":'..panel.jsonString(token)..',"filename":'..panel.jsonString(session.filename)
             ..',"showId":'..panel.jsonString(showId)..',"showName":'..panel.jsonString(showName)
-            ..',"directory":'..panel.jsonString(directory)..',"groups":'..listObjects('Group',panel.availableGroups)
-            ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
-            ..',"deletableLayouts":'..panel.deletableLayoutsJson()
-            ..',"colors":'..panel.colorsJson()..',"definitions":'..definitions..',"selected":'..numbers(panel.groups)
-            ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
-            ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
-            ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'
+        if review then
+            data=data..',"groups":[],"presets":[],"layouts":[],"definitions":[],"selected":[],"rows":[],"executor":"","repairId":0,"colors":'
+                ..panel.colorsJson(panel.defaultPalette)..',"review":'..reviewJson(review)..'}'
+        else
+            data=data..',"directory":'..panel.jsonString(directory)..',"groups":'..listObjects('Group',panel.availableGroups)
+                ..',"presets":'..listObjects('Preset 4',panel.availablePresets)..',"layouts":'..listObjects('Layout',panel.repairLayouts)
+                ..',"deletableLayouts":'..panel.deletableLayoutsJson()
+                ..',"colors":'..panel.colorsJson()..',"definitions":'..panel.definitionsJson()..',"selected":'..numbers(panel.groups)
+                ..',"rows":'..panel.rowsJson(panel.loadRowSettings())
+                ..',"fadeTimes":[0,0.25,0.5,1,5,10],"spacing":{"columnGap":0.15,"rowGap":0.45,"allGap":1.35}'
+                ..',"executor":'..panel.jsonString(panel.executor)..',"fade":'..panel.fade..',"repairId":'..panel.repairId..'}'
+        end
         -- Object labels are untrusted text, including sequences such as </script>.
         data=data:gsub('<','\\u003c'):gsub('>','\\u003e'):gsub('&','\\u0026')
         writeFile(session.htmlPath,'\239\187\191'..(htmlTemplate:gsub('__SESSION_DATA__',function() return data end)))
@@ -5063,6 +5681,58 @@ sessionWatch.initialize();
         if panel.lastPickerId then gma.user.setvar('TPPS_RESULT',tostring(panel.lastPickerId)) end
         panel.saveRowSettings()
     end
+    -- Shows a page and waits until accept(packet) takes a saved configuration. Returns that packet, or nil when
+    -- the user cancels. accept returns true, or nil and the reason to keep waiting.
+    local function converse(session,instructions,accept)
+        panel.activeSession=session
+        local opened=panel.tryOpenBrowser(session.htmlPath)
+        local message=(opened and 'The local HTML was sent to your browser.' or 'Open this local HTML in Chrome or Edge:\n'..session.htmlPath)
+            ..'\n\n'..instructions..' The plugin checks your standard Downloads folder automatically.'
+            ..'\n\nDownloads use this session name plus a revision number:\n'..session.filename
+            ..'\n\nAfter saving, press OK here to continue. Cancel closes this session.'
+        local missingAttempts=0
+        while gma.gui.confirm('The Picker Plugin v'..panel.version..' - waiting for configuration',message) do
+            local packet,reason=panel.readPacket(session)
+            if packet then
+                local accepted,problem=accept(packet)
+                if accepted then
+                    panel.log('DECISION','Accepted from the browser: '..packet.mode..((packet.repairId or 0)>0 and ', Layout '..packet.repairId or ''))
+                    -- Consume exactly this validated session file before any show mutation.
+                    panel.consumeSession(session)
+                    panel.removeSessionHtml(session)
+                    return packet
+                end
+                reason=problem
+            elseif reason:find('not found',1,true) then
+                missingAttempts=missingAttempts+1
+                if missingAttempts==2 then
+                    local folder=gma.textinput('Custom Downloads folder (blank = standard)',gma.user.getvar('TPPW_DOWNLOADS') or '')
+                    if folder and folder~='' then gma.user.setvar('TPPW_DOWNLOADS',folder) end
+                end
+            end
+            panel.log('ERROR',reason)
+            message=reason..'\n\nExpected filename:\n'..session.filename..'\n\nPress OK to check again, or Cancel to stop.'
+        end
+        panel.log('DECISION','Cancelled while waiting for the browser.')
+        -- Cancellation invalidates this unique session; unrelated files are untouched.
+        if panel.readPacket(session) then panel.consumeSession(session) end
+        panel.removeSessionHtml(session)
+        return nil
+    end
+    function panel.askReview(review)
+        return converse(panel.exportSession(review),'Choose what to do with each object and press Apply choices.',function() return true end)
+    end
+    local function acceptPicker(packet)
+        if packet.mode=='delete' or packet.mode=='check' then return true end
+        panel.groups,panel.executor=packet.groups,packet.executor
+        panel.presets=packet.presets or panel.presets
+        panel.rows=packet.version>=2 and packet.rows or nil
+        panel.fade,panel.repairId=packet.fade,packet.repairId
+        panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing} or nil
+        local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
+        if ready then return true end
+        return nil,'The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'
+    end
     function panel.openWeb()
         panel.resetPalette();panel.loadSettings();panel.refreshInventory()
         panel.saveSettings=saveWebSettings
@@ -5070,55 +5740,16 @@ sessionWatch.initialize();
             gma.cmd('Select Layout '..panel.lastPickerId)
             gma.gui.msgbox('The Picker Plugin',panel.status)
         end
-        local session=panel.exportSession()
-        panel.activeSession=session
-        local opened=panel.tryOpenBrowser(session.htmlPath)
-        local message=(opened and 'The local HTML was sent to your browser.' or 'Open this local HTML in Chrome or Edge:\n'..session.htmlPath)
-            ..'\n\nChoose your settings and press Save. The plugin checks your standard Downloads folder automatically.'
-            ..'\n\nDownloads use this session name plus a revision number:\n'..session.filename
-            ..'\n\nAfter saving, press OK here to continue. Cancel closes this session.'
-        local missingAttempts=0
-        while gma.gui.confirm('The Picker Plugin v'..panel.version..' - waiting for configuration',message) do
-            local packet,reason,actualPath=panel.readPacket(session)
-            if packet and packet.mode=='delete' then
-                local ready,plan=pcall(panel.prepareDeletion,packet.repairId)
-                if ready then
-                    panel.consumeSession(session)
-                    panel.removeSessionHtml(session)
-                    panel.runDeletion(plan)
-                    return
-                end
-                reason='Deletion blocked. Nothing was deleted:\n'..tostring(plan)
-            elseif packet then
-                panel.groups,panel.executor=packet.groups,packet.executor
-                panel.presets=packet.presets or panel.presets
-                panel.rows=packet.version>=2 and packet.rows or nil
-                panel.fade,panel.repairId=packet.fade,packet.repairId
-                panel.layoutOptions=packet.fadeTimes and {fadeTimes=packet.fadeTimes,spacing=packet.spacing} or nil
-                local ready,problem=pcall(panel.prepare,packet.mode~='create' and packet.mode or false)
-                if ready then
-                    -- Consume exactly this validated session file before any show mutation.
-                    panel.consumeSession(session)
-                    panel.removeSessionHtml(session)
-                    panel.saveSettings()
-                    panel.run(packet.mode~='create' and packet.mode or false)
-                    return
-                end
-                reason='The settings cannot be applied:\n'..tostring(problem)..'\nEdit the HTML and save again.'
-            end
-            if not packet and reason:find('not found',1,true) then
-                missingAttempts=missingAttempts+1
-                if missingAttempts==2 then
-                    local folder=gma.textinput('Custom Downloads folder (blank = standard)',gma.user.getvar('TPPW_DOWNLOADS') or '')
-                    if folder and folder~='' then gma.user.setvar('TPPW_DOWNLOADS',folder) end
-                end
-            end
-            message=reason..'\n\nExpected filename:\n'..session.filename..'\n\nPress OK to check again, or Cancel to stop.'
+        local packet=converse(panel.exportSession(),'Choose your settings and press Save.',acceptPicker)
+        if not packet then return end
+        if packet.mode=='check' then panel.checkPicker(packet.repairId)
+        elseif packet.mode=='delete' then
+            local plan,reason=panel.resolveOwnership(packet.repairId,'delete')
+            if plan then panel.runDeletion(plan) else panel.inform('ERROR','Nothing was deleted.\n'..reason) end
+        else
+            panel.saveSettings()
+            panel.run(packet.mode~='create' and packet.mode or false)
         end
-        -- Cancellation invalidates this unique session; unrelated files are untouched.
-        local packet=panel.readPacket(session)
-        if packet then panel.consumeSession(session) end
-        panel.removeSessionHtml(session)
     end
 end}
 end)

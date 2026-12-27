@@ -37,13 +37,23 @@ return {order=24,install=function(panel)
         return #value..'\n'..value
     end
 
-    function panel.readOwnership(layout)
-        assert(type(layout)=='number' and layout%1==0 and layout>=1 and layout<=objectLimit,'Invalid picker layout.')
-        local owner=gma.show.getvar('TPPW_DELETE_'..layout)
-        assert(owner,'This picker has no creation ownership record. Automatic deletion is blocked.')
-        local file=assert(io.open(ownerPath(owner),'rb'),'The ownership record is missing. Automatic deletion is blocked.')
+    -- MA2 adds a rendered copy of an image to its export once it has drawn it. It says nothing about the image
+    -- itself and is 60 times larger, so it is neither compared nor recorded.
+    local function withoutThumbnail(snapshot)
+        return (snapshot:gsub('%s*<Thumbnail>.-</Thumbnail>',''))
+    end
+
+    -- The file next to MA2's exports, or nil on a computer that did not create the picker.
+    local function readOwnerFile(owner)
+        local file=io.open(ownerPath(owner),'rb')
+        if not file then return nil end
         local data=file:read(maxBytes+1);file:close()
-        assert(data and #data<=maxBytes and data:sub(1,7)=='TPPWO1\n','Invalid ownership record.')
+        return data
+    end
+
+    local function parseOwnership(data,layout,owner)
+        local format=data and #data<=maxBytes and data:match('^TPPWO([12])\n')
+        assert(format,'Invalid ownership record.')
         local position=8
         local function read()
             local ending=data:find('\n',position,true)
@@ -55,17 +65,41 @@ return {order=24,install=function(panel)
             position=ending+length+1
             return data:sub(ending+1,ending+length)
         end
-        assert(read()==owner and read()==showIdentity() and read()==tostring(layout),'Ownership record belongs to another picker or show.')
+        assert(read()==owner,'Ownership record belongs to another picker.')
+        -- Save As keeps the show's draft id and only changes its file name. The renamed show still holds
+        -- these objects, and every one is compared with the record before anything is deleted.
+        local recordedShow=read():match('^[^/]*')
+        assert(recordedShow==showIdentity():match('^[^/]*') and read()==tostring(layout),'Ownership record belongs to another picker or show.')
         local count=tonumber(read())
         assert(count and count%1==0 and count>=1 and count<=1024,'Invalid ownership object count.')
         local records,seen={},{}
         for index=1,count do
             local record={address=read(),identity=read(),snapshot=read()}
             assert(validAddress(record.address) and not seen[record.address] and record.identity~='' and record.snapshot~='','Invalid owned object.')
+            if record.address:match('^Image ') then record.snapshot=withoutThumbnail(record.snapshot) end
             seen[record.address]=true;records[index]=record
         end
+        -- Version 2 adds the objects the user kept apart from the picker.
+        local kept={}
+        if format=='2' then
+            local total=tonumber(read())
+            assert(total and total%1==0 and total>=1 and total<=1024,'Invalid number of kept objects.')
+            for _=1,total do
+                local address=read()
+                assert(validAddress(address) and not seen[address],'Invalid kept object.')
+                kept[address]=true
+            end
+        end
         assert(position==#data+1 and seen['Layout '..layout],'Incomplete ownership record.')
-        return {layout=layout,owner=owner,records=records}
+        return {layout=layout,owner=owner,records=records,kept=kept}
+    end
+
+    function panel.readOwnership(layout)
+        assert(type(layout)=='number' and layout%1==0 and layout>=1 and layout<=objectLimit,'Invalid picker layout.')
+        local owner=gma.show.getvar('TPPW_DELETE_'..layout)
+        assert(owner,'This picker has no creation ownership record. Automatic deletion is blocked.')
+        local data=assert(readOwnerFile(owner),'The ownership record is missing. Automatic deletion is blocked.')
+        return parseOwnership(data,layout,owner)
     end
 
     function panel.snapshotOwnedObject(address)
@@ -96,36 +130,108 @@ return {order=24,install=function(panel)
         local tags={Layout={Group=true},Image={UserImage=true},Macro={Macro=true},Sequence={Sequ=true,Sequence=true},Executor={Exec=true,Executor=true}}
         assert(tag and tags[kind][tag],'Unexpected exported object type. Deletion is blocked.')
         assert(handle(address)==object,'Object identity changed during verification.')
+        if kind=='Image' then body=withoutThumbnail(body) end
         return {address=address,identity=tostring(object),snapshot=body}
     end
 
-    function panel.verifyOwnership(registry,progress)
+    -- Splits an exported image into its name (without the #N MA2 appends to copies), its pixels and the rest.
+    local function imageParts(snapshot)
+        local head,name,tail=snapshot:match('^(%s*<UserImage[^>]- name=")([^"]*)(".*)$')
+        local before,pixels,after=(tail or ''):match('^(.-<Image>)(.-)(</Image>.*)$')
+        if not pixels then return nil end
+        return (name:gsub('#%d+$','')),(pixels:gsub('%s+','')),head..before..after
+    end
+
+    -- Names and pixels of every image recorded for this picker: all a state image can ever show.
+    local function recordedImages(registry)
+        if registry.images then return registry.images end
+        local images={names={},pixels={}}
+        for _,record in ipairs(registry.records) do
+            if record.snapshot and record.address:match('^Image ') then
+                local name,pixels=imageParts(record.snapshot)
+                if name then images.names[name],images.pixels[pixels]=true,true end
+            end
+        end
+        registry.images=images
+        return images
+    end
+
+    -- Pressing a color or time button copies template images over the state images, which changes their
+    -- pixels, their names and the image names inside the layout. Everything else must match the record.
+    function panel.matchesRecord(registry,record,current)
+        if not record.snapshot then return false end
+        if current.snapshot==record.snapshot then return true end
+        local kind=record.address:match('^%a+')
+        if kind=='Macro' then
+            -- MA2 stamps the date whenever the Info text is written, also when an object is imported back.
+            local function withoutDate(snapshot) return (snapshot:gsub('(<Info) date="[^"]*"','%1')) end
+            return withoutDate(current.snapshot)==withoutDate(record.snapshot)
+        elseif kind=='Image' then
+            local _,_,recordedRest=imageParts(record.snapshot)
+            local name,pixels,rest=imageParts(current.snapshot)
+            local images=recordedImages(registry)
+            return name~=nil and rest==recordedRest and images.names[name]==true and images.pixels[pixels]==true
+        elseif kind=='Layout' then
+            local function withoutImageNames(snapshot) return (snapshot:gsub('(<image[^>]- name=")[^"]*"','%1"')) end
+            return withoutImageNames(current.snapshot)==withoutImageNames(record.snapshot)
+        end
+        return false
+    end
+
+    -- Compares every object with its record. Returns one entry per object that is missing, changed or unreadable.
+    function panel.findMismatches(registry,progress)
+        local problems={}
         for index,record in ipairs(registry.records) do
             if progress then progress.step('Verifying ownership '..index..'/'..#registry.records) end
-            local current=panel.snapshotOwnedObject(record.address)
-            assert(current.identity==record.identity and current.snapshot==record.snapshot,
-                record.address..' changed or was replaced. Nothing will be deleted.')
+            if not handle(record.address) then problems[#problems+1]={record=record,status='missing'}
+            else
+                local ok,current=pcall(panel.snapshotOwnedObject,record.address)
+                if not ok then problems[#problems+1]={record=record,status='unreadable',reason=tostring(current)}
+                elseif not panel.matchesRecord(registry,record,current) then problems[#problems+1]={record=record,status='changed',current=current}
+                -- Handles are only compared within this run: a reloaded show may hand out different ones.
+                else record.identity=current.identity end
+            end
         end
+        return problems
+    end
+
+    function panel.describeMismatches(problems)
+        local lines={}
+        for index=1,math.min(#problems,8) do
+            local problem=problems[index]
+            lines[index]=problem.record.address..(problem.status=='missing' and ' is missing.'
+                or problem.status=='changed' and ' was changed or replaced.' or ' could not be read: '..problem.reason)
+        end
+        if #problems>8 then lines[#lines+1]='... and '..(#problems-8)..' more.' end
+        return #problems..' object'..(#problems==1 and ' does' or 's do')..' not match what the plugin created:\n'..table.concat(lines,'\n')
+    end
+
+    function panel.verifyOwnership(registry,progress)
+        local problems=panel.findMismatches(registry,progress)
+        if #problems>0 then error('Nothing will be deleted. '..panel.describeMismatches(problems),0) end
         return registry
+    end
+
+    -- Edit and Repair write over the picker's macros and images, but never over one the user kept apart in a review.
+    function panel.keptApart(layout,prefix,first,count)
+        local ok,registry=pcall(panel.readOwnership,layout)
+        if not ok then return false end
+        for offset=0,count-1 do if registry.kept[prefix..(first+offset)] then return true end end
+        return false
+    end
+
+    function panel.graphicsKeptApart(config)
+        return panel.keptApart(config.layout,'Macro 1.',config.macro,(config.rowCount+1)*config.colorCount)
+            or panel.keptApart(config.layout,'Image ',config.image,(config.rowCount+3)*config.colorCount)
     end
 
     function panel.beginOwnership(config)
         local registry
         if config.allowExisting then
-            local ok,result=pcall(function()
-                local record=panel.readOwnership(config.layout)
-                local bar=startProgress('The Picker Plugin',#record.records)
-                local checked,verified=pcall(panel.verifyOwnership,record,bar)
-                bar.stop()
-                if not checked then error(verified,0) end
-                return verified
-            end)
-            if not ok then
-                gma.feedback('The Picker Plugin ownership: '..tostring(result))
-                return -- Never adopt objects from an older or modified picker.
-            end
-            registry=result
-        else registry={layout=config.layout,records={}} end
+            -- panel.run resolved it just before; without a verified record nothing is adopted.
+            registry=config.verifiedOwnership
+            if not registry then return end
+        else registry={layout=config.layout,records={},kept={}} end
         -- Edit deletes and moves records, so "already registered" is read from the live list.
         config.registerOwned=function(address)
             assert(validAddress(address),'Invalid new picker object.')
@@ -134,6 +240,7 @@ return {order=24,install=function(panel)
             end
             assert(not handle(address),'Refusing to register a pre-existing object: '..address)
             registry.records[#registry.records+1]={address=address}
+            registry.kept[address]=nil
         end
         if not config.allowExisting then
             config.registerOwned('Layout '..config.layout)
@@ -169,7 +276,11 @@ return {order=24,install=function(panel)
         for index,record in ipairs(registry.records) do
             if record.address==address then
                 local previous=registry.records[index-1]
-                if previous and previous.address:match('^Sequence %d+$') then return previous.address end
+                -- A review can take one of the two out of the record, leaving another row's sequence in front.
+                local assigned=record.snapshot and record.snapshot:match('<Assignment.-<No>%d+</No>%s*<No>%d+</No>%s*<No>(%d+)</No>')
+                if previous and previous.address:match('^Sequence %d+$') and (not record.snapshot or previous.address=='Sequence '..tostring(assigned)) then
+                    return previous.address
+                end
                 return nil
             end
         end
@@ -189,7 +300,7 @@ return {order=24,install=function(panel)
         local record=registry.records[index]
         if not trusted then
             local current=panel.snapshotOwnedObject(address)
-            assert(current.identity==record.identity and current.snapshot==record.snapshot,address..' changed since it was verified. Deletion stopped.')
+            assert(current.identity==record.identity and panel.matchesRecord(registry,record,current),address..' changed since it was verified. Deletion stopped.')
         end
         gma.cmd('Delete '..address..' /nc')
         assert(not handle(address),'Could not delete '..address..'. Deletion stopped.')
@@ -226,29 +337,49 @@ return {order=24,install=function(panel)
     function panel.finishOwnership(config)
         if not config.ownership then return false end
         local registry=config.ownership
-        local owner=token()
-        local data={'TPPWO1\n',field(owner),field(showIdentity()),field(config.layout),field(#registry.records)}
         local bar=startProgress('The Picker Plugin',#registry.records)
         local read,problem=pcall(function()
             for index,record in ipairs(registry.records) do
                 bar.step('Saving ownership record '..index..'/'..#registry.records)
                 local current=panel.snapshotOwnedObject(record.address)
                 assert(not record.identity or current.identity==record.identity,'Object was replaced during the build. Ownership was not refreshed.')
-                data[#data+1]=field(current.address)..field(current.identity)..field(current.snapshot)
+                record.identity,record.snapshot=current.identity,current.snapshot
             end
         end)
         bar.stop()
         if not read then error(problem,0) end
-        data=table.concat(data)
+        panel.saveOwnership(registry)
+        return true
+    end
+
+    local function recordText(registry,owner)
+        local kept={}
+        for address in pairs(registry.kept) do kept[#kept+1]=address end
+        table.sort(kept)
+        local data={#kept>0 and 'TPPWO2\n' or 'TPPWO1\n',field(owner),field(showIdentity()),field(registry.layout),field(#registry.records)}
+        for _,record in ipairs(registry.records) do
+            data[#data+1]=field(record.address)..field(record.identity)..field(record.snapshot)
+        end
+        if #kept>0 then
+            data[#data+1]=field(#kept)
+            for _,address in ipairs(kept) do data[#data+1]=field(address) end
+        end
+        return table.concat(data)
+    end
+
+    -- Writes the registry to a new file and points the show at it; earlier files are left alone.
+    function panel.saveOwnership(registry)
+        local owner=token()
+        local data=recordText(registry,owner)
         assert(#data<=maxBytes,'Ownership record is too large. Automatic deletion remains unavailable.')
         local path=ownerPath(owner)
         local existing=io.open(path,'rb')
         if existing then existing:close();error('Ownership file already exists. No file was replaced.') end
         local file=assert(io.open(path,'wb'))
         local written,reason=file:write(data);file:close();assert(written,reason)
-        gma.cmd('SetVar $TPPW_DELETE_'..config.layout..' = '..quote(owner))
-        assert(gma.show.getvar('TPPW_DELETE_'..config.layout)==owner,'Could not save the ownership identifier.')
-        return true
+        gma.cmd('SetVar $TPPW_DELETE_'..registry.layout..' = '..quote(owner))
+        assert(gma.show.getvar('TPPW_DELETE_'..registry.layout)==owner,'Could not save the ownership identifier.')
+        registry.owner=owner
     end
 
     function panel.deletableLayoutsJson()

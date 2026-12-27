@@ -21,7 +21,8 @@ const sessionWatch = (() => {
         const dialog = $('#ended-dialog');
         dialog.oncancel = event => event.preventDefault();
         if (!dialog.open) dialog.showModal();
-        refresh();
+        if (session.review) objectReview.refresh();
+        else refresh();
     }
 
     async function check() {

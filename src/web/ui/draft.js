@@ -29,8 +29,8 @@ const draft = (() => {
 
     function flush() {
         clearTimeout(timer); timer = 0;
-        // A deletion request has no draft; keep whatever draft the other modes saved.
-        if (!ready || !storage || !dirty || pending || state.mode === 'delete') return;
+        // Delete and Check have no draft; keep whatever draft the other modes saved.
+        if (!ready || !storage || !dirty || pending || deletion.active()) return;
         try {
             assertCurrent();
             storage.setItem(storageKey, JSON.stringify({version: 1, showId: session.showId, data: snapshot()}));

@@ -78,6 +78,7 @@ return {order=23,install=function(panel)
         end
         config.writeDefinition=true
         if mode=='repair' then
+            assert(not panel.graphicsKeptApart(config),'Some macros or images of this picker were kept apart. Use Edit, which builds new ones.')
             palette=definition.colors
             config.rgbColors={}
             config.cues={}
@@ -129,7 +130,7 @@ return {order=23,install=function(panel)
                 end
             end
         end
-        local newGraphics=#palette~=config.colorCount or config.groupsChanged==true
+        local newGraphics=#palette~=config.colorCount or config.groupsChanged==true or panel.graphicsKeptApart(config)
         for column,color in ipairs(palette) do
             if not definition.colors[column] or definition.colors[column].key~=color.key then newGraphics=true end
             if oldColumns[color.key] then
