@@ -2,7 +2,9 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-26
+
+After updating, run the plugin once on the computer that created your pickers, run **Repair** on each of them and save the show. Do not use v1.0.0 on pickers made or edited with this version.
 
 ### Added
 - **Check & fix**: compares every object of a picker with what the plugin created and lists what changed (edited cues, moved buttons, edited macros, missing objects). For each one you choose to accept the change, recreate it or keep it apart from the picker. Edit, Repair and Delete offer the same review when they find differences.

@@ -2,7 +2,7 @@
 
 A grandMA2 plugin that builds a **color picker** for a lighting console: a Layout view with one row of color buttons per fixture group, an **ALL** row, and fade-time buttons. You design it in a setup wizard that opens in your browser; the plugin then builds every object in the show.
 
-Version 1.0.0. **Download:** see [Releases](https://github.com/Locardium/the-picker-plugin/releases), or take `dist/the-picker-plugin.lua` and `dist/the-picker-plugin.xml` from this repository. See the [changelog](CHANGELOG.md) for what is new.
+Version 1.1.0. **Download:** see [Releases](https://github.com/Locardium/the-picker-plugin/releases), or take `dist/the-picker-plugin.lua` and `dist/the-picker-plugin.xml` from this repository. See the [changelog](CHANGELOG.md) for what is new.
 
 ![Colors step of the setup wizard](docs/screenshots/03-colors.png)
 
